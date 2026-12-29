@@ -59,6 +59,9 @@ public final class TurboEngineTune {
     private long lastSpeedChangeWall = 0L;
     private long lastTurboUpgradeWall = 0L;
     private long lastThreadBoostWall = 0L;
+    private long hardFallbackEnteredWall = 0L;
+    private int hardFallbackCollapseStreak = 0;
+    private int hardFallbackRetries = 0;
 
     private float baseVfps = -1f;
     private float prevAbsDiff = -1f;
@@ -190,12 +193,34 @@ public final class TurboEngineTune {
         }
 
         // Unlock HARD_FALLBACK_LOCKED when user moves to a different speed tier
-        if (state == State.HARD_FALLBACK_LOCKED && Math.abs(m.speed - switchSpeed) >= 0.4f) {
-            Log.i(TAG, "unlock HARD_FALLBACK_LOCKED on speed change " + switchSpeed + "->" + m.speed);
-            state = State.HARD_MONITORING;
-            badStreak = 0;
-            lastCacheCheckedSpeed = -1f;
-            prevAbsDiff = -1f;
+        // OR if hardware decode collapses catastrophically after cooldown (never deadlock at 4fps).
+        if (state == State.HARD_FALLBACK_LOCKED) {
+            if (Math.abs(m.speed - switchSpeed) >= 0.4f) {
+                Log.i(TAG, "unlock HARD_FALLBACK_LOCKED on speed change " + switchSpeed + "->" + m.speed);
+                state = State.HARD_MONITORING;
+                badStreak = 0;
+                hardFallbackCollapseStreak = 0;
+                hardFallbackRetries = 0;
+                lastCacheCheckedSpeed = -1f;
+                prevAbsDiff = -1f;
+            } else if (hardFallbackRetries < 3
+                    && nowMs - hardFallbackEnteredWall >= 15000L
+                    && m.videoCacheMs >= 5000L && m.outputFps > 0f && m.outputFps < 10.0f
+                    && Math.abs(m.avDiffSec) >= 3.0f) {
+                hardFallbackCollapseStreak++;
+                if (hardFallbackCollapseStreak >= 3) {
+                    hardFallbackRetries++;
+                    Log.i(TAG, "unlock HARD_FALLBACK_LOCKED on severe collapse #" + hardFallbackRetries
+                            + " vfps=" + m.outputFps + " diff=" + m.avDiffSec + " spd=" + m.speed);
+                    state = State.HARD_MONITORING;
+                    badStreak = 0;
+                    hardFallbackCollapseStreak = 0;
+                    lastCacheCheckedSpeed = -1f;
+                    prevAbsDiff = -1f;
+                }
+            } else if (hardFallbackCollapseStreak > 0) {
+                hardFallbackCollapseStreak--;
+            }
         }
 
         // Turbo soft-decode manager: full-frame (sf=0) first to avoid B-frame judder;
@@ -361,7 +386,8 @@ public final class TurboEngineTune {
             }
         }
         if (nowMs - verifyStartWall < SOFT_WARMUP_MS) return;
-        if (m.outputFps > 0f) {
+        boolean bufOk = (m.videoCacheMs >= 1000L) || (m.videoCacheMs >= 500L && m.audioCacheMs >= 500L);
+        if (m.outputFps > 0f && bufOk) {
             verifySamples++;
             verifyVfpsSum += m.outputFps;
             verifyLastAvDiff = Math.abs(m.avDiffSec);
@@ -398,6 +424,8 @@ public final class TurboEngineTune {
                     TurboPlayerAdapter.SKIP_FRAME_NONREF);
         } else {
             state = State.HARD_FALLBACK_LOCKED;
+            hardFallbackEnteredWall = nowMs;
+            hardFallbackCollapseStreak = 0;
             currentSoftSkipFrame = -1;
             if (healthKey.length() > 0 && healthCache.covers(healthKey, switchSpeed)) {
                 healthCache.invalidate(healthKey);
@@ -487,6 +515,9 @@ public final class TurboEngineTune {
         currentSoftSkipFrame = -1;
         softFullBadStreak = 0;
         lastTurboUpgradeWall = 0L;
+        hardFallbackEnteredWall = 0L;
+        hardFallbackCollapseStreak = 0;
+        hardFallbackRetries = 0;
         lastKnownDecode = m.currentDecode;
         baseVfps = -1f;
         resetVerify(nowMs);
