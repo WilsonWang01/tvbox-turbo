@@ -1,0 +1,47 @@
+# 宿主播放器接入指南
+
+`io.tvboxturbo` 不绑定任何闭源宿主或第三方影视框架。宿主应用按以下步骤即可集成：
+
+## 1. 初始化顺序
+
+```java
+DeviceProfile profile = DeviceProfile.detect(context);
+CodecHealthCache healthCache = new CodecHealthCache(context, profile);
+ChunkPool chunkPool = new ChunkPool(profile);
+AdaptivePrefetchPolicy prefetchPolicy = new AdaptivePrefetchPolicy(profile);
+HotBoardsLoader boards = new HotBoardsLoader(new File("/sdcard/tvbox_hot_boards.json"));
+TurboEngineTune tune = new TurboEngineTune(profile, healthCache, myPlayerAdapter);
+```
+
+## 2. 实现 `TurboPlayerAdapter`
+
+在播放页面的定时器（建议间隔 `500~700ms`）中采集原生播放器指标并调用 `tune.onTick(metrics, System.currentTimeMillis())`。
+
+以 `IjkMediaPlayer` 为例，常见原生属性 ID（不同定制版 `libplayer.so` 请先实机核实）：
+
+| `Metrics` 字段 | 常见 IjkMediaPlayer 属性 ID | 类型 | 说明 |
+| :--- | :---: | :---: | :--- |
+| `decodeFps` | `10001` | float | 解码吞吐 fps（`vdps`） |
+| `outputFps` | `10002` | float | 实际渲染 fps（`vfps`） |
+| `avDiffSec` | `10005` | float | 音画时间差（秒） |
+| `dropFrameRate` | `10007` | float | 丢帧率 |
+| `audioSelected` | `20002` | long | 选中音轨索引（`-1` 表示未选中） |
+| `nativeVdecId` | `20003` | long | 解码器类型（通常 `2` = MediaCodec） |
+| `videoCacheMs` | `20005` | long | 视频队列缓存时长（ms） |
+| `audioCacheMs` | `20006` | long | 音频队列缓存时长（ms） |
+
+## 3. 四个回调职责
+
+1. `switchDecode(int targetDecode, long positionMs)`：临时切换当前会话的软/硬解（`0`=软解，`1`=硬解）并 seek 回 `positionMs`；**不要覆盖用户的全局默认解码偏好**。
+2. `reopenWithDeepProbe(long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed)`：以更大 `probesize` 与 `analyzeduration` 重开当前流，并在恢复播放后复原倍速。
+3. `setSpeed(float speed)`：在解码器重建后恢复原倍速。
+4. `onTrimImageMemory()`：在主线程安全调用图片库清理（如 `Glide.get(app).clearMemory()`）。
+
+## 4. `HlsAdStripper` 与 `ChunkPool` 使用提醒
+
+- 先判断 `HlsAdStripper.Result.encrypted`：若为 `true`（存在非 `METHOD=NONE` 的 `#EXT-X-KEY`），原样保留播放列表。
+- `ChunkPool.acquire()` 获得的 `byte[]` 在消费完成或取消分片时务必通过 `release()` 归还；若遇到 `OutOfMemoryError` 或页面退出，调用 `clear()` 释放池内存。
+- 独立编译校验命令：
+  ```bash
+  JAVA_HOME=/path/to/jdk17 ANDROID_JAR=/path/to/android.jar bash android/build_core.sh
+  ```

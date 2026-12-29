@@ -1,0 +1,104 @@
+---
+name: tvbox-turbo
+description: 通过无线 ADB 探测、配置与调优 Android 电视盒子（如小米盒子 2、斐讯 N1 Android 7.1/9.0、通用 Android TV Box）的播放器性能、自适应解码、有界 RAM 预取、HLS 广告块剥离及双梯队公开榜单排序；适用于部署 `tvbox_turbo_profile.json`、`tvbox_hot_boards.json`、接入 `io.tvboxturbo` 核心库或排查高倍速卡顿/黑屏/无声/老片霸屏问题。不用于查找或分发版权影视源、播放链接缓存，也不用于绕过 DRM、加密或反爬风控。
+---
+
+# tvbox-turbo 使用与配置 Skill
+
+面向 Android 电视盒子（包括小米盒子 2 增强版、斐讯 N1 S905D 等）的标准化探测、配置、部署、诊断与宿主接入工作流。
+
+> **重要合规与安全护栏**
+> - **仅限性能优化与公开榜单元数据**：不要添加、抓取或分发受版权保护的影视资源、第三方采集站域名或播放地址缓存。
+> - **不绕过访问控制**：遇到真加密（如带 URI 的 AES-128 `EXT-X-KEY`）、DRM、滑块或 CAPTCHA，直接跳过或报告阻断，严禁尝试绕过。
+> - **零破坏原则**：推送前先确认盒端已有文件与备份路径；不随意删除用户已有备份，不直接篡改宿主 `shared_prefs`。
+> - **纯指标原则**：解码方式（硬解/软解）不得按视频横竖屏或域名写死，只能通过 `TurboEngineTune` 基于实测指标切换与记忆。
+
+## 前置检查
+
+1. 确认目标项目根目录包含 `profiles/`、`tools/`、`ranking/`、`android/`；若用户尚未克隆仓库，提示执行：
+   ```bash
+   git clone https://github.com/WilsonWang01/tvbox-turbo.git
+   ```
+2. 确认工具可用：`adb`、`python3`；如需编译 Android 核心库，另需 `JDK 17` 与 `android.jar`。
+3. 确认盒子已开启无线 ADB 并连接（将 `<BOX_IP>` 替换为实际局域网地址）：
+   ```bash
+   adb connect <BOX_IP>:5555 && adb devices -l
+   ```
+
+## 标准 5 步工作流
+
+### 1. 探测盒型并生成适配 Profile
+
+先执行只读探测（不修改盒端任何文件），确认型号、SoC、Android API、ABI、实际内存与有线网卡状态：
+
+```bash
+python3 tools/detect_box.py --out box_profile.local.json
+```
+
+若当前未连接真实盒子，可用离线 JSON 预演匹配结果：
+
+```bash
+python3 tools/detect_box.py --dry-run-json sample.json --out box_profile.local.json
+```
+
+### 2. 审阅并按需微调 Profile 参数
+
+阅读 [references/box-profiles.md](references/box-profiles.md) 对照调整 `box_profile.local.json`：
+
+- **小米盒子 2（`mibox2-api19`）**：保持 `preferHttpDowngrade: true`（规避 API 19 老旧 TLS 握手问题）、`capMB: 8..24`、`heapPressureUsedMB: 60`、`maxRenderTargetFps: 30.0`。
+- **斐讯 N1 Android 7.1.2（`phicomm-n1-api25`）**：保持 `preferHttpDowngrade: false`、`tls12Reliable: true`、`maxConc: 8`（有线防源站限流）；若遇 10-bit HEVC 绿屏/色阶异常，保留 `preferTextureViewFor10Bit: true`。
+- **斐讯 N1 Android 9.0（`phicomm-n1-api28`）**：`capMB: 16..56`、`heapPressureUsedMB: 110`、`preferTextureViewFor10Bit: false`；若 ROM 后台常驻应用多，建议将 `maxCapMB` 降至 `28..32`。
+- **通用 4GB+ 现代盒子（`generic-tvbox-modern`）**：`chunkSizeBytes: 65536`、`capMB: 24..80`、`maxConc: 6`。
+- **1GB~1.5GB 极限老盒子**：`detect_box.py` 会自动收敛 `maxCapMB <= 16`、`heapPressureUsedMB <= 48`。
+
+### 3. 生成并校验双梯队公开榜单权重
+
+（可选，当需要“近期热门/在播严格置顶、老片老番封顶衰减”时执行）：
+
+```bash
+python3 -m unittest discover -s ranking -p "test_*.py" -v
+python3 ranking/fetch_hot_boards.py --out-raw hot_boards_raw.json --out-box hot_boards_box.json
+```
+
+注意：`hot_boards_box.json` 和 `hot_boards_raw.json` 属于本地生成数据，已被 `.gitignore` 忽略，**不要提交进 Git 仓库**。
+
+### 4. 部署至盒端并校验字节数
+
+```bash
+# 仅推送 Profile
+python3 tools/deploy_profile.py --profile box_profile.local.json
+
+# 同时推送 Profile 与热榜权重 JSON
+python3 tools/deploy_profile.py --profile box_profile.local.json --boards hot_boards_box.json
+```
+
+多设备同时连接时追加 `--serial <HOST:PORT>`。推送脚本会在盒端执行 `ls -l` 核对文件字节数；之后重启目标播放器即可热加载新配置。
+
+### 5. 采集遥测并定位常见故障
+
+```bash
+bash tools/box_health_check.sh
+```
+
+按以下排查矩阵处理：
+
+| 现象 / 日志特征 | 优先检查项 | 建议动作 |
+| :--- | :--- | :--- |
+| 高倍速（`2x`/`3x`）误报切软解或黑屏 | `TvBoxTurboTune` 是否在高 `vdps` 且低 `avdiff` 下仍告警 | 确认已启用高倍速吞吐快路径；按盒型提高 `stallConfirmHighSpeed`（MiBOX2 用 `6`，N1 用 `7~8`） |
+| 高码率流持续卡顿、掉帧严重 | `vfps`、`dfr` 与 `SOFT_VERIFY` 日志 | 等待状态机自动验证软解；若验证通过会写入 `CodecHealthCache`，后续直入软解 |
+| 播放卡顿且伴随频繁 `GC_FOR_ALLOC` | 进程实际 `usedMB` 与 `ChunkPool` 上限 | 降低 `maxCapMB` 与 `heapPressureUsedMB`，下调 `glideTrimThresholdMB`（如 `40MB`） |
+| 有画面无声音（`audioIdx=-1` 或 `sel=-1`） | `deepProbeOnMissingAudio` 配置 | 保持 `deepProbeOnMissingAudio: true`、`deepProbeSizeBytes: 2097152`（2MB）、`deepProbeAnalyzeUs: 3000000`（3s） |
+| 老盒子 HTTPS 握手失败 / 极慢 | `tls12Reliable` 与 `preferHttpDowngrade` | API `<=20` 设 `preferHttpDowngrade: true`；API `>=23`（含斐讯 N1）保持 `false` |
+| N1（API 25）10-bit HEVC 绿屏/偏色 | `preferTextureViewFor10Bit` | 将其设为 `true`，由宿主播放器切换 `TextureView`；同时保留 FFmpeg `hevc`/`vp9` 软解兜底 |
+| 近期热门前排被老片/老番或重名旧作霸屏 | `ranking/` 分桶与年份防护 | 重新运行 `fetch_hot_boards.py` 并确认宿主使用 `rank_engine.py` 的 Tier-1/Tier-2 分层及 `±1` 年去重 |
+| 播放器出现插播短广告 | `HlsAdStripper` 是否被 `METHOD=NONE` 拦截 | 仅对含非 `METHOD=NONE` 的 `#EXT-X-KEY` 跳过剥离；真实 AES-128 加密流必须原样保留 |
+
+## 宿主播放器源码接入
+
+当用户希望把 `tvbox-turbo` 集成进 FongMi TVBox 衍生壳或自研 IjkMediaPlayer 客户端时，按 [references/integration-guide.md](references/integration-guide.md) 实现 `TurboPlayerAdapter` 并使用 `android/build_core.sh` 验证编译。
+
+## 完成前核对
+
+1. 若修改了 `android/` 代码，执行 `bash android/build_core.sh` 确认零编译错误。
+2. 若修改了 `ranking/` 逻辑，执行 `python3 -m unittest discover -s ranking -p "test_*.py" -v` 确认全部通过。
+3. 若向仓库提交变更，确认未误提交 `*.local.json`、`hot_boards_*.json`、`*.log`、`*.idx`、`*.jar` 或任何真实内网 IP、个人路径。

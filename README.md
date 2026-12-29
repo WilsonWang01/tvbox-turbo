@@ -103,6 +103,23 @@ bash tools/box_health_check.sh
 
 ---
 
+## 配套 Agent Skill（`skills/tvbox-turbo`）
+
+仓库内置了一份标准化配套 Skill（含参数调优决策表与宿主接入清单），供支持 `SKILL.md` 的 AI 编码助手（如 Antigravity、Claude Code、Codex）直接加载执行「探测 → 选型/调优 → 生成榜单 → 推送校验 → 故障定位」全流程：
+
+- Skill 入口：[skills/tvbox-turbo/SKILL.md](skills/tvbox-turbo/SKILL.md)
+- 参数调优表：[skills/tvbox-turbo/references/box-profiles.md](skills/tvbox-turbo/references/box-profiles.md)
+- 宿主接入清单：[skills/tvbox-turbo/references/integration-guide.md](skills/tvbox-turbo/references/integration-guide.md)
+
+安装到本地全局 Skills 目录示例：
+
+```bash
+mkdir -p ~/.agents/skills
+cp -r skills/tvbox-turbo ~/.agents/skills/
+```
+
+---
+
 ## 在小米盒子 2 上的实测参考
 
 以下为本项目核心算法在小米盒子 2 增强版（`MiBOX2` / Android 4.4.2 / 2GB RAM）上的真实对比记录（不同网络环境与片源会有差异）：
@@ -121,6 +138,7 @@ tvbox-turbo/
 ├── profiles/           # MiBOX2、斐讯 N1（API 25/28）、现代通用盒子配置
 ├── ranking/            # 双梯队热榜抓取、打分、重名年份防护、去重引擎与单元测试
 ├── tools/              # ADB 盒子探测、配置推送与健康检查脚本
+├── skills/tvbox-turbo/ # 配套 Agent Skill 与参考手册
 ├── config/             # 脱敏示例配置模板
 └── docs/               # 斐讯 N1 适配指南与架构说明
 ```
