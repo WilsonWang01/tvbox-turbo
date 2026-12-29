@@ -1,0 +1,284 @@
+package io.tvboxturbo;
+
+import android.util.Log;
+
+/**
+ * Pure-metric adaptive decoder state machine (profile-driven).
+ *
+ * Rules:
+ * - No portrait/landscape hardcoding and no domain hardcoding.
+ * - Hardware decode first; only switches to temp software decode on sustained
+ *   real frame collapse / A-V desync / decoder deadlock.
+ * - High-speed playback (>= profile.highSpeedThreshold) never trips on drop_frame_rate
+ *   alone when decode throughput (vdps) and A/V sync remain healthy.
+ * - Verifies software decode actually improves fluency before persisting to CodecHealthCache.
+ * - Triggers deep probe reopen when audio track is missing/unselected (fixes silent HLS).
+ */
+public final class TurboEngineTune {
+    private static final String TAG = "TvBoxTurboTune";
+    private static final long SWITCH_TIMEOUT_MS = 8000L;
+    private static final long SOFT_WARMUP_MS = 2000L;
+    private static final long VDEC_MEDIACODEC = 2L;
+
+    public enum State {
+        HARD_MONITORING,
+        SWITCHING_TO_SOFT,
+        SOFT_VERIFYING,
+        SOFT_LOCKED,
+        HARD_FALLBACK_LOCKED,
+        USER_LOCKED
+    }
+
+    private final DeviceProfile profile;
+    private final CodecHealthCache healthCache;
+    private final TurboPlayerAdapter adapter;
+
+    private State state = State.HARD_MONITORING;
+    private String lastUrl = "";
+    private String healthKey = "";
+    private int lastKnownDecode = -1;
+    private boolean deepProbed = false;
+    private float lastSpeed = 1.0f;
+    private float lastCacheCheckedSpeed = -1f;
+    private float pendingRestoreSpeed = -1f;
+    private long urlStartWall = 0L;
+    private long lastChangeWall = 0L;
+    private long lastPosMs = -1L;
+    private boolean needPostBufferGrace = false;
+    private long lastTrimWall = 0L;
+    private long switchIssuedWall = 0L;
+    private float switchSpeed = 1.0f;
+    private int badStreak = 0;
+
+    private float baseVfps = -1f;
+    private long verifyStartWall = 0L;
+    private int verifySamples = 0;
+    private float verifyVfpsSum = 0f;
+    private float verifyLastAvDiff = 0f;
+    private float verifyLastDfr = 0f;
+
+    public TurboEngineTune(DeviceProfile profile, CodecHealthCache healthCache, TurboPlayerAdapter adapter) {
+        this.profile = profile;
+        this.healthCache = healthCache;
+        this.adapter = adapter;
+    }
+
+    public State state() {
+        return state;
+    }
+
+    public void onTick(TurboPlayerAdapter.Metrics m, long nowMs) {
+        if (m == null || m.realMediaUrl == null || m.realMediaUrl.length() == 0) return;
+
+        if (!m.realMediaUrl.equals(lastUrl)) {
+            boolean wasTempSoft = lastUrl.length() > 0 && m.currentDecode != m.defaultDecode && state != State.USER_LOCKED;
+            resetForNewUrl(m, nowMs);
+            maybeTrimImageMemory(nowMs);
+            if (wasTempSoft || (m.currentDecode != m.defaultDecode && m.defaultDecode == 1)) {
+                adapter.switchDecode(m.defaultDecode, m.positionMs > 2000L ? m.positionMs : 0L);
+                return;
+            }
+        }
+
+        // Reconcile decode transitions vs user manual toggle
+        if (lastKnownDecode != -1 && m.currentDecode != lastKnownDecode) {
+            if (state == State.SWITCHING_TO_SOFT && m.currentDecode == 0) {
+                state = State.SOFT_VERIFYING;
+                resetVerify(nowMs);
+                Log.i(TAG, "SWITCHING_TO_SOFT -> SOFT_VERIFYING key=" + healthKey + " spd=" + switchSpeed);
+            } else {
+                state = State.USER_LOCKED;
+                Log.i(TAG, "user decode switch -> USER_LOCKED");
+            }
+        }
+        lastKnownDecode = m.currentDecode;
+
+        if (state == State.SWITCHING_TO_SOFT && nowMs - switchIssuedWall > SWITCH_TIMEOUT_MS) {
+            state = (m.currentDecode == 0) ? State.SOFT_VERIFYING : State.HARD_FALLBACK_LOCKED;
+            if (state == State.SOFT_VERIFYING) resetVerify(nowMs);
+        }
+
+        if (pendingRestoreSpeed > 0.1f && state != State.SWITCHING_TO_SOFT && m.playing) {
+            if (Math.abs(m.speed - pendingRestoreSpeed) > 0.05f) {
+                adapter.setSpeed(pendingRestoreSpeed);
+                m.speed = pendingRestoreSpeed;
+            }
+            pendingRestoreSpeed = -1f;
+        }
+
+        if (!m.playing || m.width <= 0 || m.height <= 0) return;
+        if (state == State.USER_LOCKED || state == State.SWITCHING_TO_SOFT
+                || state == State.SOFT_LOCKED || state == State.HARD_FALLBACK_LOCKED) {
+            return;
+        }
+
+        if (healthKey.length() == 0) {
+            healthKey = CodecHealthCache.buildKey(m.realMediaUrl, m.width, m.height);
+        }
+
+        // Fix silent playback caused by small probesize missing audio past 128KB
+        boolean audioBroken = profile.deepProbeOnMissingAudio
+                && (m.audioStreamIndex != -99)
+                && (m.audioStreamIndex == -1 || m.audioSelected == -1L);
+        if (!deepProbed && audioBroken) {
+            deepProbed = true;
+            pendingRestoreSpeed = m.speed;
+            lastChangeWall = nowMs;
+            badStreak = 0;
+            Log.i(TAG, "deep probe reopen for missing audio idx=" + m.audioStreamIndex + " sel=" + m.audioSelected);
+            adapter.reopenWithDeepProbe(profile.deepProbeSizeBytes, profile.deepProbeAnalyzeUs, m.positionMs, m.speed);
+            return;
+        }
+
+        // Reset streak on speed change or seek jump
+        if (Math.abs(m.speed - lastSpeed) >= 0.15f) {
+            lastSpeed = m.speed;
+            lastChangeWall = nowMs;
+            badStreak = 0;
+        } else if (lastPosMs >= 0L && (m.positionMs < lastPosMs - 2500L || m.positionMs > lastPosMs + 6000L)) {
+            lastChangeWall = nowMs;
+            badStreak = 0;
+        }
+        lastPosMs = m.positionMs;
+
+        if (state == State.HARD_MONITORING && m.currentDecode == 1) {
+            handleHardMonitoring(m, nowMs);
+        } else if (state == State.SOFT_VERIFYING && m.currentDecode == 0) {
+            handleSoftVerifying(m, nowMs);
+        }
+    }
+
+    private void handleHardMonitoring(TurboPlayerAdapter.Metrics m, long nowMs) {
+        if (healthKey.length() > 0 && Math.abs(m.speed - lastCacheCheckedSpeed) >= 0.15f) {
+            lastCacheCheckedSpeed = m.speed;
+            if (healthCache.shouldStartInSoft(healthKey, m.speed)) {
+                Log.i(TAG, "health cache hit -> soft decode key=" + healthKey + " spd=" + m.speed);
+                issueSoftSwitch(m, nowMs, -1f);
+                return;
+            }
+        }
+
+        if (nowMs - lastChangeWall < profile.startupGraceMs || nowMs - urlStartWall < profile.startupGraceMs) {
+            badStreak = 0;
+            return;
+        }
+        if (m.nativeVdecId != VDEC_MEDIACODEC) return;
+
+        boolean bufferHealthy = (m.videoCacheMs >= 2000L && m.audioCacheMs >= 1000L) || (m.videoCacheMs >= 10000L);
+        if (!bufferHealthy) {
+            badStreak = 0;
+            needPostBufferGrace = true;
+            return;
+        }
+        if (needPostBufferGrace) {
+            needPostBufferGrace = false;
+            lastChangeWall = nowMs;
+            badStreak = 0;
+            return;
+        }
+
+        float baseSrcFps = m.srcFps > 0f ? m.srcFps : 24.0f;
+        float renderTargetFps = Math.min(profile.maxRenderTargetFps, baseSrcFps * m.speed);
+        boolean highSpeed = m.speed >= profile.highSpeedThreshold;
+        float absDiff = Math.abs(m.avDiffSec);
+
+        // Healthy hardware decode throughput fast-path: ignore high-speed frame pacing drops
+        boolean decoderHealthy = (m.decodeFps > 0f && m.decodeFps >= Math.min(45.0f, baseSrcFps * m.speed * 0.65f))
+                && absDiff < 0.8f
+                && m.outputFps >= (highSpeed ? 14.0f : 16.0f);
+        if (decoderHealthy) {
+            if (badStreak > 0) badStreak--;
+            return;
+        }
+
+        boolean severeCollapse = (m.outputFps > 0f && m.outputFps < Math.min(10.0f, renderTargetFps * 0.35f))
+                && (absDiff >= 0.8f || (!highSpeed && m.dropFrameRate >= 0.35f));
+        boolean sustainedDrop = highSpeed
+                ? ((m.outputFps > 0f && m.outputFps < 14.0f && absDiff >= 1.2f) || (absDiff >= 2.0f && m.outputFps < 22.0f))
+                : ((m.outputFps > 0f && m.outputFps < renderTargetFps * 0.50f) && (m.dropFrameRate >= 0.40f || absDiff >= 1.0f));
+        boolean decoderDeadlock = (m.videoCacheMs >= 10000L && m.audioCacheMs <= 200L && absDiff >= 1.0f);
+        int needed = highSpeed ? profile.stallConfirmHighSpeed : profile.stallConfirmNormal;
+
+        if (severeCollapse || sustainedDrop || decoderDeadlock) {
+            badStreak++;
+            if (badStreak >= needed) {
+                Log.i(TAG, "metric stall -> temp soft key=" + healthKey + " vfps=" + m.outputFps
+                        + " dfr=" + m.dropFrameRate + " avdiff=" + m.avDiffSec + " spd=" + m.speed);
+                issueSoftSwitch(m, nowMs, m.outputFps);
+            }
+        } else if (badStreak > 0) {
+            badStreak--;
+        }
+    }
+
+    private void handleSoftVerifying(TurboPlayerAdapter.Metrics m, long nowMs) {
+        if (nowMs - verifyStartWall < SOFT_WARMUP_MS) return;
+        verifySamples++;
+        verifyVfpsSum += m.outputFps;
+        verifyLastAvDiff = Math.abs(m.avDiffSec);
+        verifyLastDfr = m.dropFrameRate;
+        if (verifySamples < 4 && nowMs - verifyStartWall < 6000L) return;
+
+        float avgVfps = verifySamples > 0 ? (verifyVfpsSum / verifySamples) : m.outputFps;
+        boolean improved = (baseVfps < 0f && avgVfps >= 15.0f && verifyLastAvDiff < 0.8f)
+                || (baseVfps >= 0f && avgVfps >= baseVfps + 4.0f && verifyLastAvDiff < 0.8f)
+                || (verifyLastDfr < 0.15f && avgVfps >= 16.0f);
+
+        if (improved) {
+            state = State.SOFT_LOCKED;
+            if (healthKey.length() > 0) healthCache.record(healthKey, switchSpeed);
+            Log.i(TAG, "SOFT_VERIFY PASS -> SOFT_LOCKED avgVfps=" + avgVfps + " base=" + baseVfps);
+        } else {
+            state = State.HARD_FALLBACK_LOCKED;
+            if (healthKey.length() > 0) healthCache.invalidate(healthKey);
+            Log.i(TAG, "SOFT_VERIFY FAIL -> HARD_FALLBACK_LOCKED avgVfps=" + avgVfps + " base=" + baseVfps);
+            adapter.switchDecode(1, m.positionMs);
+        }
+    }
+
+    private void issueSoftSwitch(TurboPlayerAdapter.Metrics m, long nowMs, float prevVfps) {
+        baseVfps = prevVfps;
+        switchSpeed = m.speed;
+        pendingRestoreSpeed = m.speed;
+        state = State.SWITCHING_TO_SOFT;
+        switchIssuedWall = nowMs;
+        badStreak = 0;
+        adapter.switchDecode(0, m.positionMs);
+    }
+
+    private void resetForNewUrl(TurboPlayerAdapter.Metrics m, long nowMs) {
+        lastUrl = m.realMediaUrl;
+        healthKey = "";
+        deepProbed = false;
+        lastSpeed = m.speed;
+        lastCacheCheckedSpeed = -1f;
+        pendingRestoreSpeed = -1f;
+        urlStartWall = nowMs;
+        lastChangeWall = nowMs;
+        lastPosMs = m.positionMs;
+        needPostBufferGrace = false;
+        badStreak = 0;
+        lastKnownDecode = m.currentDecode;
+        baseVfps = -1f;
+        resetVerify(nowMs);
+        state = (m.defaultDecode == 1) ? State.HARD_MONITORING : State.USER_LOCKED;
+    }
+
+    private void resetVerify(long nowMs) {
+        verifyStartWall = nowMs;
+        verifySamples = 0;
+        verifyVfpsSum = 0f;
+        verifyLastAvDiff = 0f;
+        verifyLastDfr = 0f;
+    }
+
+    private void maybeTrimImageMemory(long nowMs) {
+        if (nowMs - lastTrimWall < profile.glideTrimCooldownMs) return;
+        Runtime rt = Runtime.getRuntime();
+        long used = rt.totalMemory() - rt.freeMemory();
+        if (used >= profile.glideTrimThresholdBytes) {
+            lastTrimWall = nowMs;
+            adapter.onTrimImageMemory();
+        }
+    }
+}

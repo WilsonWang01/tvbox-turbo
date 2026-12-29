@@ -1,0 +1,64 @@
+{
+  "id": "mibox2-api19",
+  "displayName": "小米盒子 2 增强版 (MiBOX2 / Android 4.4.2)",
+  "match": {
+    "models": ["MiBOX2", "mibox2", "dredd"],
+    "socs": ["aml8726", "meson8", "s802", "s812"],
+    "minApi": 19,
+    "maxApi": 20
+  },
+  "hardware": {
+    "cpu": "Quad-core Cortex-A9 (ARMv7)",
+    "ramMB": 2048,
+    "abi": "armeabi-v7a",
+    "networkType": "wifi-2.4g-or-weak-5g",
+    "maxHwCodec": "H.264 1080p@30fps / 4K@24fps (weak HEVC/VP9)"
+  },
+  "network": {
+    "preferHttpDowngrade": true,
+    "tls12Reliable": false,
+    "connectTimeoutMs": 7000,
+    "readTimeoutMs": 12000,
+    "maxConnections": 18,
+    "hedgeWaitMs": 2500,
+    "hedgeLowBps": 20480
+  },
+  "prefetch": {
+    "maxWorkers": 12,
+    "minConc": 2,
+    "maxConc": 12,
+    "initialConc": 4,
+    "minCapMB": 8,
+    "maxCapMB": 24,
+    "heapPressureUsedMB": 60,
+    "heapPressureCapMB": 8,
+    "targetBufferBaseSec": 18,
+    "targetBufferPerSpeedSec": 8,
+    "targetBufferMinSec": 24,
+    "targetBufferMaxSec": 40,
+    "chunkSizeBytes": 32768,
+    "maxPoolChunks": 320,
+    "seekProtectBytes": 65536
+  },
+  "decoder": {
+    "defaultDecode": 1,
+    "maxRenderTargetFps": 30.0,
+    "highSpeedThreshold": 1.75,
+    "startupGraceMs": 2500,
+    "stallConfirmNormal": 4,
+    "stallConfirmHighSpeed": 6,
+    "glideTrimThresholdMB": 40,
+    "glideTrimCooldownMs": 15000,
+    "deepProbeOnMissingAudio": true,
+    "deepProbeSizeBytes": 2097152,
+    "deepProbeAnalyzeUs": 3000000,
+    "preferTextureViewFor10Bit": false,
+    "codecHealthCacheMaxEntries": 64,
+    "codecHealthCacheTtlDays": 7
+  },
+  "notes": [
+    "Android 4.4.2 缺乏现代 TLS 1.2/SNI 支持，建议对支持 HTTP 的直连 CDN 自动探测并降级 HTTP。",
+    "受限 Dalvik 堆（largeHeap=true 下仍需用实际 usedMB 控压），建议开启 ChunkPool 减少 GC_FOR_ALLOC。",
+    "高倍速（>=1.75x）下仅凭 drop_frame_rate 不应切软解，应以解码吞吐 vdps 与音画同步 avdiff 为主。"
+  ]
+}

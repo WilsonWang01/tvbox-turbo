@@ -1,0 +1,64 @@
+{
+  "id": "phicomm-n1-api28",
+  "displayName": "斐讯 N1 (S905D / Android 9.0 移植 ROM)",
+  "match": {
+    "models": ["N1", "Phicomm N1", "p230", "p231"],
+    "socs": ["s905d", "gxl", "meson", "amlogic"],
+    "minApi": 27,
+    "maxApi": 29
+  },
+  "hardware": {
+    "cpu": "Quad-core Cortex-A53 (ARMv8)",
+    "ramMB": 2048,
+    "abi": "armeabi-v7a",
+    "networkType": "gigabit-ethernet-or-dualband-wifi",
+    "maxHwCodec": "H.264/HEVC 10-bit 4K@60fps, VP9 4K@60fps (no AV1)"
+  },
+  "network": {
+    "preferHttpDowngrade": false,
+    "tls12Reliable": true,
+    "connectTimeoutMs": 5000,
+    "readTimeoutMs": 10000,
+    "maxConnections": 24,
+    "hedgeWaitMs": 1800,
+    "hedgeLowBps": 32768
+  },
+  "prefetch": {
+    "maxWorkers": 10,
+    "minConc": 2,
+    "maxConc": 8,
+    "initialConc": 4,
+    "minCapMB": 16,
+    "maxCapMB": 56,
+    "heapPressureUsedMB": 110,
+    "heapPressureCapMB": 16,
+    "targetBufferBaseSec": 20,
+    "targetBufferPerSpeedSec": 10,
+    "targetBufferMinSec": 24,
+    "targetBufferMaxSec": 50,
+    "chunkSizeBytes": 32768,
+    "maxPoolChunks": 640,
+    "seekProtectBytes": 65536
+  },
+  "decoder": {
+    "defaultDecode": 1,
+    "maxRenderTargetFps": 60.0,
+    "highSpeedThreshold": 2.0,
+    "startupGraceMs": 1800,
+    "stallConfirmNormal": 5,
+    "stallConfirmHighSpeed": 7,
+    "glideTrimThresholdMB": 72,
+    "glideTrimCooldownMs": 20000,
+    "deepProbeOnMissingAudio": true,
+    "deepProbeSizeBytes": 2097152,
+    "deepProbeAnalyzeUs": 3000000,
+    "preferTextureViewFor10Bit": false,
+    "codecHealthCacheMaxEntries": 64,
+    "codecHealthCacheTtlDays": 7
+  },
+  "notes": [
+    "Android 9 (API 28) 下 MediaCodecInfo 对 video/hevc 与 video/x-vnd.on2.vp9 映射较 API 25 更规范，硬解成功率通常更高。",
+    "若遇到 AV1 视频流，S905D 无硬件解码器，状态机会基于实测掉帧自动切换软解验证并记忆。",
+    "若 ROM 使用 2GB 运存且后台常驻较多，可将 maxCapMB 下调至 32。"
+  ]
+}

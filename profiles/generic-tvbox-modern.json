@@ -1,0 +1,62 @@
+{
+  "id": "generic-tvbox-modern",
+  "displayName": "通用现代电视盒子 (4GB+ RAM / Android 10+)",
+  "match": {
+    "models": [],
+    "socs": [],
+    "minApi": 29,
+    "maxApi": 99
+  },
+  "hardware": {
+    "cpu": "Modern ARMv8 SoC (e.g. S905X3/S905X4/S922X/RK3566/RK3588)",
+    "ramMB": 4096,
+    "abi": "arm64-v8a",
+    "networkType": "gigabit-ethernet-or-wifi6",
+    "maxHwCodec": "H.264/HEVC/VP9 4K@60fps (AV1 on newer SoCs)"
+  },
+  "network": {
+    "preferHttpDowngrade": false,
+    "tls12Reliable": true,
+    "connectTimeoutMs": 5000,
+    "readTimeoutMs": 10000,
+    "maxConnections": 24,
+    "hedgeWaitMs": 1800,
+    "hedgeLowBps": 49152
+  },
+  "prefetch": {
+    "maxWorkers": 8,
+    "minConc": 2,
+    "maxConc": 6,
+    "initialConc": 3,
+    "minCapMB": 24,
+    "maxCapMB": 80,
+    "heapPressureUsedMB": 180,
+    "heapPressureCapMB": 24,
+    "targetBufferBaseSec": 24,
+    "targetBufferPerSpeedSec": 12,
+    "targetBufferMinSec": 28,
+    "targetBufferMaxSec": 60,
+    "chunkSizeBytes": 65536,
+    "maxPoolChunks": 512,
+    "seekProtectBytes": 131072
+  },
+  "decoder": {
+    "defaultDecode": 1,
+    "maxRenderTargetFps": 60.0,
+    "highSpeedThreshold": 2.0,
+    "startupGraceMs": 1800,
+    "stallConfirmNormal": 5,
+    "stallConfirmHighSpeed": 8,
+    "glideTrimThresholdMB": 120,
+    "glideTrimCooldownMs": 30000,
+    "deepProbeOnMissingAudio": true,
+    "deepProbeSizeBytes": 2097152,
+    "deepProbeAnalyzeUs": 3000000,
+    "preferTextureViewFor10Bit": false,
+    "codecHealthCacheMaxEntries": 128,
+    "codecHealthCacheTtlDays": 14
+  },
+  "notes": [
+    "现代 4GB+ 盒子内存与硬解冗余充足，重点是保持适中并发避免源站限流，并开启无声深探测与按流健康记忆。"
+  ]
+}

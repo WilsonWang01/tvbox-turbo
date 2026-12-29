@@ -1,0 +1,65 @@
+{
+  "id": "phicomm-n1-api25",
+  "displayName": "斐讯 N1 (S905D / Android 7.1.2 常见改机 ROM)",
+  "match": {
+    "models": ["N1", "Phicomm N1", "p230", "p231"],
+    "socs": ["s905d", "gxl", "meson", "amlogic"],
+    "minApi": 23,
+    "maxApi": 26
+  },
+  "hardware": {
+    "cpu": "Quad-core Cortex-A53 (ARMv8 64-bit kernel, typically 32-bit armeabi-v7a userspace)",
+    "ramMB": 2048,
+    "abi": "armeabi-v7a",
+    "networkType": "gigabit-ethernet-or-dualband-wifi",
+    "maxHwCodec": "H.264/HEVC 10-bit 4K@60fps, VP9 4K@60fps (no AV1)"
+  },
+  "network": {
+    "preferHttpDowngrade": false,
+    "tls12Reliable": true,
+    "connectTimeoutMs": 5000,
+    "readTimeoutMs": 10000,
+    "maxConnections": 24,
+    "hedgeWaitMs": 2000,
+    "hedgeLowBps": 32768
+  },
+  "prefetch": {
+    "maxWorkers": 10,
+    "minConc": 2,
+    "maxConc": 8,
+    "initialConc": 4,
+    "minCapMB": 16,
+    "maxCapMB": 48,
+    "heapPressureUsedMB": 96,
+    "heapPressureCapMB": 16,
+    "targetBufferBaseSec": 20,
+    "targetBufferPerSpeedSec": 10,
+    "targetBufferMinSec": 24,
+    "targetBufferMaxSec": 48,
+    "chunkSizeBytes": 32768,
+    "maxPoolChunks": 512,
+    "seekProtectBytes": 65536
+  },
+  "decoder": {
+    "defaultDecode": 1,
+    "maxRenderTargetFps": 60.0,
+    "highSpeedThreshold": 2.0,
+    "startupGraceMs": 2000,
+    "stallConfirmNormal": 5,
+    "stallConfirmHighSpeed": 7,
+    "glideTrimThresholdMB": 64,
+    "glideTrimCooldownMs": 20000,
+    "deepProbeOnMissingAudio": true,
+    "deepProbeSizeBytes": 2097152,
+    "deepProbeAnalyzeUs": 3000000,
+    "preferTextureViewFor10Bit": true,
+    "codecHealthCacheMaxEntries": 64,
+    "codecHealthCacheTtlDays": 7
+  },
+  "notes": [
+    "N1 原生支持 TLS 1.2，无需强制降级 HTTP，保持 HTTPS 可提升抗劫持稳定性。",
+    "S905D 硬解 4K HEVC 10-bit 与 VP9 能力远强于 MiBOX2，但部分 API 25 ROM 的 MediaCodecList 未正确暴露 OMX.amlogic.vp9.decoder，建议保留 FFmpeg 软解兜底。",
+    "10-bit HEVC 在部分 API 25 SurfaceView 上可能出现绿屏或色阶异常，可按 ROM 实际表现切换 TextureView。",
+    "千兆有线环境下单连接吞吐充足，并发上限建议控制在 8 以内以免触发源站限流。"
+  ]
+}

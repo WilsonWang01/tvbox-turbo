@@ -1,0 +1,24 @@
+{
+  "id": "phicomm-n1-custom",
+  "network": {
+    "preferHttpDowngrade": false,
+    "tls12Reliable": true,
+    "maxConnections": 24,
+    "hedgeWaitMs": 1800
+  },
+  "prefetch": {
+    "minConc": 2,
+    "maxConc": 8,
+    "minCapMB": 16,
+    "maxCapMB": 32,
+    "heapPressureUsedMB": 96,
+    "heapPressureCapMB": 16,
+    "maxPoolChunks": 512
+  },
+  "decoder": {
+    "defaultDecode": 1,
+    "maxRenderTargetFps": 60.0,
+    "highSpeedThreshold": 2.0,
+    "preferTextureViewFor10Bit": false
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "spider": "file://your_host_spider.jar",
+  "sites": [
+    {
+      "key": "example_maccms_site",
+      "name": "示例站点（请自行替换为合规源）",
+      "type": 3,
+      "api": "csp_Example",
+      "searchable": 1,
+      "quickSearch": 1,
+      "changeable": 1,
+      "ext": {
+        "api": "https://example.com/api.php/provide/vod/",
+        "homeTid": "1",
+        "feeds": {
+          "src1": "https://example.com/api.php/provide/vod/"
+        }
+      }
+    }
+  ]
+}

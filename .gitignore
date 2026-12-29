@@ -1,0 +1,30 @@
+# Build outputs
+android/build/
+*.class
+*.jar
+*.dex
+*.apk
+
+# Local runtime caches & data (never commit media URLs or box dumps)
+*.idx
+*.idx.gz
+*.tsv
+*.tsv.gz
+*.hprof
+*.log
+*.png
+*.db
+box_profile.local.json
+sources.local.json
+hot_boards_raw.json
+hot_boards_box.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
