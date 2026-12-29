@@ -64,6 +64,8 @@ public final class DeviceProfile {
     public final boolean turboSoftDecode;
     public final float turboSoftSkipNonRefSpeedThreshold;
     public final int turboSoftThreads;
+    public final int turboSoftPictqSize;
+    public final int turboSoftMaxFps;
     public final long speedSwitchDebounceMs;
 
     private DeviceProfile(Builder b) {
@@ -109,6 +111,8 @@ public final class DeviceProfile {
         this.turboSoftDecode = b.turboSoftDecode;
         this.turboSoftSkipNonRefSpeedThreshold = b.turboSoftSkipNonRefSpeedThreshold;
         this.turboSoftThreads = b.turboSoftThreads;
+        this.turboSoftPictqSize = b.turboSoftPictqSize;
+        this.turboSoftMaxFps = b.turboSoftMaxFps;
         this.speedSwitchDebounceMs = b.speedSwitchDebounceMs;
     }
 
@@ -350,6 +354,8 @@ public final class DeviceProfile {
             b.turboSoftSkipNonRefSpeedThreshold = (float) dec.optDouble(
                     "turboSoftSkipNonRefSpeedThreshold", b.turboSoftSkipNonRefSpeedThreshold);
             b.turboSoftThreads = dec.optInt("turboSoftThreads", b.turboSoftThreads);
+            b.turboSoftPictqSize = dec.optInt("turboSoftPictqSize", b.turboSoftPictqSize);
+            b.turboSoftMaxFps = dec.optInt("turboSoftMaxFps", b.turboSoftMaxFps);
             b.speedSwitchDebounceMs = dec.optLong("speedSwitchDebounceMs", b.speedSwitchDebounceMs);
         }
     }
@@ -411,7 +417,9 @@ public final class DeviceProfile {
         long codecHealthCacheTtlMs = 7L * 86400L * 1000L;
         boolean turboSoftDecode = true;
         float turboSoftSkipNonRefSpeedThreshold = 2.5f;
-        int turboSoftThreads = 4;
+        int turboSoftThreads = 6;
+        int turboSoftPictqSize = 12;
+        int turboSoftMaxFps = 60;
         long speedSwitchDebounceMs = 1500L;
 
         Builder(String id) {

@@ -37,8 +37,8 @@ TurboEngineTune tune = new TurboEngineTune(profile, healthCache, myPlayerAdapter
 2. `reopenWithDeepProbe(long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed)`：以更大 `probesize` 与 `analyzeduration` 重开当前流（一级推荐 `1MB/1.5s`，二级兜底 `2MB/3s`），并在恢复播放后复原倍速；**即使用户处于 `USER_LOCKED` 也必须继续执行该音轨兜底检查**，同时建议拦截宿主手动切解码按钮以保留实时进度与缓存窗口。
 3. `reopenWithOptions(int targetDecode, long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed, int softSkipFrame)`：在同一次 `reset -> setOption -> bindToMediaPlayer -> setDataSource -> prepareAsync` 中同时完成解码器切换、深探测与软解加速参数配置，避免多次黑屏重开。
    - **Turbo Soft Decode（`targetDecode == 0` 推荐参数）**：
-     - `codec`: `skip_loop_filter=48`、`fast=1`、`threads=<profile.turboSoftThreads>`（推荐 `4`）、`skip_frame=<softSkipFrame>`、`skip_idct=<softSkipFrame>`；
-     - `player`: `overlay-format=0x32315659`（`FCC_YV12`，较 `RV32` 减少约 `62.5%` 帧拷贝带宽，需在目标机型核验无绿屏/偏色）、`max-fps=<min(30, ...)>`、`framedrop=5`；
+     - `codec`: `skip_loop_filter=48`、`fast=1`、`flags2="fast"`、`threads=<profile.turboSoftThreads>`（推荐 `6`）、`skip_frame=<softSkipFrame>`、`skip_idct=<softSkipFrame>`；
+     - `player`: `overlay-format=0x30323449`（`FCC_I420`，直连 FFmpeg `YUV420P` 免 U/V 平面交换，实测颜色准确且显著省带宽；部分老版 `libijksdl.so` 不支持 `FCC__ES2` 会静默回退 `YV12`，须看 `SDL_VoutFFmpeg_CreateOverlay` 日志确认）、`video-pictq-size=<profile.turboSoftPictqSize>`（`2GB` 盒子推荐 `12`，默认 `3` 易受 GOP 毛刺冲击）、`max-fps=<profile.turboSoftMaxFps>`（推荐 `60`；限死 `30` 会放大 `>40ms` 卡顿帧比例）、`framedrop=5`；
      - **全帧优先策略**：`<=2.0x` 优先传 `softSkipFrame=0` 避免丢 B 帧产生肉眼抽帧感；当 `speed >= profile.turboSoftSkipNonRefSpeedThreshold`（默认 `2.5f`）或实测 `sf=0` 追不上时再自动升至 `8`（`AVDISCARD_NONREF`）。
    - **代理层重开保窗避坑**：在 `idx <= 1` 探测期保留 `[targetIdx-4..targetIdx+12]`，且当 `seekTo(pos)` 实际落地进 `[targetIdx-4..targetIdx+12]`（`isReopenLanding`）时**禁止走普通 `isSeek` 的 `idx+2` 截断分支**，以免误删已缓存分片导致黑屏与 `AudioTrack underrun`。
    - **高倍速预取并发建议**：`speed >= 1.75f` 且 `bufSec < 12s` 时跳过 `3s` 调整冷却期立即升并发，并在 `bufSec <= 30s` 时维持最低并发下限（`>=2.5x` 推荐 `4`，`>=1.75x` 推荐 `3`）。

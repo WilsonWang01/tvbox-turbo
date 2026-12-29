@@ -84,7 +84,7 @@ bash tools/box_health_check.sh
 
 | 现象 / 日志特征 | 优先检查项 | 建议动作 |
 | :--- | :--- | :--- |
-| 高倍速（`2x`/`3x`）误报切软解或卡成 PPT | `TvBoxTurboTune` 吞吐快路径与硬解吞吐墙 | 确认启用 `hardThroughputWall` 快切（`baseSrcFps * speed > vdps * 1.15 && absAvDiff >= 0.6` 仅 3 次确认）；软解开启 **Turbo Soft Decode**（`skip_loop_filter=48 + fast=1 + threads=4 + overlay-format=YV12 (0x32315659) + max-fps=30`），`<=2.0x` 优先全帧 `sf=0` 避免抽帧感，`>=2.5x` 或实测 `sf=0` 追不上时再升 `skip_frame=skip_idct=8 (AVDISCARD_NONREF)`（先用 `ffprobe` 核查片源 B 帧占比，高 B 帧流收益显著） |
+| 高倍速（`2x`/`3x`）误报切软解或卡成 PPT | `TvBoxTurboTune` 吞吐快路径与硬解吞吐墙 | 确认启用 `hardThroughputWall` 快切（`baseSrcFps * speed > vdps * 1.15 && absAvDiff >= 0.6` 仅 3 次确认）；软解开启 **Turbo Soft Decode**（`skip_loop_filter=48 + fast=1 + flags2=fast + threads=6 + video-pictq-size=12 + overlay-format=I420 (0x30323449) + max-fps=60`），`<=2.0x` 优先全帧 `sf=0` 避免抽帧感，`>=2.5x` 或实测 `sf=0` 追不上时再升 `skip_frame=skip_idct=8 (AVDISCARD_NONREF)`（注意：用 `SurfaceFlinger --latency` 看真实 `p90/p95/>40ms`，而非只看平均 `vfps`；若源片 `B` 帧高达 `67%~70%`，`sf=8` 在 `3.0x` 的物理帧数上限约为 `I+P fps × 3`，属老盒子算力与编码结构双重上限） |
 | 连点倍速中途触发重开或倍速回弹 | `speedSwitchDebounceMs` 与 `pendingRestoreSpeed` | 启用 `1500ms` 倍速连点去抖；重建还原倍速仅在播放器重置为 `1.0x` 时执行，避免覆盖用户连点后的新倍速 |
 | 切解码/升档重开后缓存骤降、黑屏 2s 或 `3.0x` 周期性断粮 | 代理层 `reopen landing` 保窗与高倍速并发下限 | 当 `seekTo(pos)` 落在 `[targetIdx-4..targetIdx+12]` 保护窗内时禁止 `isSeek` 把保留窗口截成 `idx+2`，并在 `markReopenPreserve` 预拉 `targetIdx-2..targetIdx`；高倍速 `bufSec < 12s` 解除 3s 冷却急拉并发并设置最低并发下限（如 `>=2.5x` 下限 `4`、`>=1.75x` 下限 `3`） |
 | 高码率流持续卡顿、掉帧严重 | `vfps`、`dfr` 与 `SOFT_VERIFY` 日志 | 等待状态机自动验证软解（首帧出画后才计 `SOFT_WARMUP_MS`）；若验证通过会写入 `CodecHealthCache`，后续直入软解 |

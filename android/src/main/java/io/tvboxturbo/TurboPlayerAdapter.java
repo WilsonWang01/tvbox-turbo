@@ -9,7 +9,9 @@ public interface TurboPlayerAdapter {
     int SKIP_FRAME_DEFAULT = 0;
     /** Skip non-reference frames (AVDISCARD_NONREF) for ultra-high speed software decode. */
     int SKIP_FRAME_NONREF = 8;
-    /** Planar YV12 overlay FourCC (reduces vout memory bandwidth vs RV32 by ~62.5%). */
+    /** Planar I420 overlay FourCC (matches FFmpeg YUV420P output directly; avoids U/V swap & RV32 overhead). */
+    int OVERLAY_I420 = 0x30323449;
+    /** Planar YV12 overlay FourCC (fallback when I420 is unsupported; ~62.5% less bandwidth than RV32). */
     int OVERLAY_YV12 = 0x32315659;
 
     /** Snapshot of current native playback metrics (IjkMediaPlayer properties). */
@@ -71,7 +73,8 @@ public interface TurboPlayerAdapter {
      * Optional hook to reopen with explicit decoder, probe window, and FFmpeg software
      * skip_frame mode (SKIP_FRAME_DEFAULT=0 or SKIP_FRAME_NONREF=8).
      * When targetDecode==0, turbo-soft implementations should also apply skip_loop_filter=48,
-     * fast=1, threads=profile.turboSoftThreads, overlay-format=OVERLAY_YV12, and max-fps.
+     * fast=1, flags2="fast", threads=profile.turboSoftThreads, video-pictq-size=profile.turboSoftPictqSize,
+     * overlay-format=OVERLAY_I420, and max-fps=profile.turboSoftMaxFps.
      */
     default void reopenWithOptions(int targetDecode, long probeSizeBytes, long analyzeDurationUs,
                                    long positionMs, float speed, int softSkipFrame) {
