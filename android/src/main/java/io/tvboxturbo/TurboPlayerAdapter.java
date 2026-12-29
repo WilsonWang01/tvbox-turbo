@@ -5,6 +5,13 @@ package io.tvboxturbo;
  * custom IjkMediaPlayer wrappers, or any Android TV video shell without hardcoupling.
  */
 public interface TurboPlayerAdapter {
+    /** Full-frame FFmpeg skip_frame value (best smoothness; no B-frame judder). */
+    int SKIP_FRAME_DEFAULT = 0;
+    /** Skip non-reference frames (AVDISCARD_NONREF) for ultra-high speed software decode. */
+    int SKIP_FRAME_NONREF = 8;
+    /** Planar YV12 overlay FourCC (reduces vout memory bandwidth vs RV32 by ~62.5%). */
+    int OVERLAY_YV12 = 0x32315659;
+
     /** Snapshot of current native playback metrics (IjkMediaPlayer properties). */
     final class Metrics {
         public String realMediaUrl = "";
@@ -58,6 +65,17 @@ public interface TurboPlayerAdapter {
         } else {
             reopenWithDeepProbe(probeSizeBytes, analyzeDurationUs, positionMs, speed);
         }
+    }
+
+    /**
+     * Optional hook to reopen with explicit decoder, probe window, and FFmpeg software
+     * skip_frame mode (SKIP_FRAME_DEFAULT=0 or SKIP_FRAME_NONREF=8).
+     * When targetDecode==0, turbo-soft implementations should also apply skip_loop_filter=48,
+     * fast=1, threads=profile.turboSoftThreads, overlay-format=OVERLAY_YV12, and max-fps.
+     */
+    default void reopenWithOptions(int targetDecode, long probeSizeBytes, long analyzeDurationUs,
+                                   long positionMs, float speed, int softSkipFrame) {
+        reopenWithOptions(targetDecode, probeSizeBytes, analyzeDurationUs, positionMs, speed);
     }
 
     /** Restore playback speed after decoder reopen. */

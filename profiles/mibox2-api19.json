@@ -54,11 +54,16 @@
     "deepProbeAnalyzeUs": 3000000,
     "preferTextureViewFor10Bit": false,
     "codecHealthCacheMaxEntries": 64,
-    "codecHealthCacheTtlDays": 7
+    "codecHealthCacheTtlDays": 7,
+    "turboSoftDecode": true,
+    "turboSoftSkipNonRefSpeedThreshold": 2.5,
+    "turboSoftThreads": 4,
+    "speedSwitchDebounceMs": 1500
   },
   "notes": [
     "Android 4.4.2 缺乏现代 TLS 1.2/SNI 支持，建议对支持 HTTP 的直连 CDN 自动探测并降级 HTTP。",
     "受限 Dalvik 堆（largeHeap=true 下仍需用实际 usedMB 控压），建议开启 ChunkPool 减少 GC_FOR_ALLOC。",
-    "高倍速（>=1.75x）下仅凭 drop_frame_rate 不应切软解，应以解码吞吐 vdps 与音画同步 avdiff 为主。"
+    "高倍速（>=1.75x）下仅凭 drop_frame_rate 不应切软解，应以解码吞吐 vdps 与音画同步 avdiff 为主。",
+    "老盒子硬解 1080p 高码率可能存在 ~50fps 吞吐墙；开启涡轮软解（skip_loop_filter=48, fast=1, threads=4, overlay-format=YV12, max-fps=30）可让 <=2.0x 全帧（sf=0）流畅播放，>=2.5x 按需开 skip_frame=skip_idct=8（AVDISCARD_NONREF）。"
   ]
 }

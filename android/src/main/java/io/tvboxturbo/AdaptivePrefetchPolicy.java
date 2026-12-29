@@ -20,9 +20,13 @@ public final class AdaptivePrefetchPolicy {
         if (singleConnBps <= 1024.0 || streamBps <= 1024.0) {
             return clamp(profile.initialConc, profile.minConc, profile.maxConc);
         }
-        double required = streamBps * Math.max(0.75, speed) * 1.35;
+        double estBufSec = (streamBps > 1024.0) ? (bufferedBytes / streamBps) : 0.0;
+        double factor = (estBufSec < 8.0) ? 3.2 : (estBufSec < 16.0 ? 2.4 : 1.8);
+        double required = streamBps * Math.max(0.75, speed) * factor;
         int need = (int) Math.ceil(required / singleConnBps);
-        return clamp(need, profile.minConc, profile.maxConc);
+        int floor = (speed >= 2.5f) ? 4 : (speed >= 1.75f ? 3 : profile.minConc);
+        if (estBufSec < 6.0 && floor < 3) floor = 3;
+        return clamp(Math.max(need, floor), profile.minConc, profile.maxConc);
     }
 
     public long computeRamCapBytes(double streamBps, float speed) {

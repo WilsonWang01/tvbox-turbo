@@ -84,7 +84,9 @@ bash tools/box_health_check.sh
 
 | 现象 / 日志特征 | 优先检查项 | 建议动作 |
 | :--- | :--- | :--- |
-| 高倍速（`2x`/`3x`）误报切软解或黑屏 | `TvBoxTurboTune` 是否在高 `vdps` 且低 `avdiff` 下仍告警 | 确认已启用高倍速吞吐快路径；按盒型提高 `stallConfirmHighSpeed`（MiBOX2 用 `6`，N1 用 `7~8`）。注意 `1080p` 高码率片源在老盒子 `3x` 下硬/软解可能都追不上目标帧率（如 `50~57fps < 75fps`），属硬件物理上限 |
+| 高倍速（`2x`/`3x`）误报切软解或卡成 PPT | `TvBoxTurboTune` 吞吐快路径与硬解吞吐墙 | 确认启用 `hardThroughputWall` 快切（`baseSrcFps * speed > vdps * 1.15 && absAvDiff >= 0.6` 仅 3 次确认）；软解开启 **Turbo Soft Decode**（`skip_loop_filter=48 + fast=1 + threads=4 + overlay-format=YV12 (0x32315659) + max-fps=30`），`<=2.0x` 优先全帧 `sf=0` 避免抽帧感，`>=2.5x` 或实测 `sf=0` 追不上时再升 `skip_frame=skip_idct=8 (AVDISCARD_NONREF)`（先用 `ffprobe` 核查片源 B 帧占比，高 B 帧流收益显著） |
+| 连点倍速中途触发重开或倍速回弹 | `speedSwitchDebounceMs` 与 `pendingRestoreSpeed` | 启用 `1500ms` 倍速连点去抖；重建还原倍速仅在播放器重置为 `1.0x` 时执行，避免覆盖用户连点后的新倍速 |
+| 切解码/升档重开后缓存骤降、黑屏 2s 或 `3.0x` 周期性断粮 | 代理层 `reopen landing` 保窗与高倍速并发下限 | 当 `seekTo(pos)` 落在 `[targetIdx-4..targetIdx+12]` 保护窗内时禁止 `isSeek` 把保留窗口截成 `idx+2`，并在 `markReopenPreserve` 预拉 `targetIdx-2..targetIdx`；高倍速 `bufSec < 12s` 解除 3s 冷却急拉并发并设置最低并发下限（如 `>=2.5x` 下限 `4`、`>=1.75x` 下限 `3`） |
 | 高码率流持续卡顿、掉帧严重 | `vfps`、`dfr` 与 `SOFT_VERIFY` 日志 | 等待状态机自动验证软解（首帧出画后才计 `SOFT_WARMUP_MS`）；若验证通过会写入 `CodecHealthCache`，后续直入软解 |
 | 播放卡顿且伴随频繁 `GC_FOR_ALLOC` | 进程实际 `usedMB` 与 `ChunkPool` 上限 | 降低 `maxCapMB` 与 `heapPressureUsedMB`，下调 `glideTrimThresholdMB`（如 `40MB`） |
 | 有画面无声音，或手动/自动切解码恢复后无声音 | `audioIdx`、`sel`、`sample_rate` 与 `AudioFlinger` | 确认 `USER_LOCKED` 态仍执行音轨深探测修复，且拦截宿主解码按钮以保留真实进度并携带 `1MB/1.5s`（二级 `2MB/3s`）重开；解析 `getMediaMeta()` 时兼容 `String`/`Number` 避免 `getInt()` 误读 `0` |

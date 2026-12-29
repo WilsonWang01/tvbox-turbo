@@ -54,6 +54,10 @@ public final class TurboEngineTune {
     private long switchIssuedWall = 0L;
     private float switchSpeed = 1.0f;
     private int badStreak = 0;
+    private int currentSoftSkipFrame = -1; // -1=native/hard, 0=full-frame turbo soft, 8=nonref B-skip
+    private int softFullBadStreak = 0;
+    private long lastSpeedChangeWall = 0L;
+    private long lastTurboUpgradeWall = 0L;
 
     private float baseVfps = -1f;
     private float prevAbsDiff = -1f;
@@ -100,6 +104,9 @@ public final class TurboEngineTune {
             } else {
                 // External/manual decode switch: always allow deep-probe audio check on new decoder
                 deepProbeTier = 0;
+                currentSoftSkipFrame = -1;
+                softFullBadStreak = 0;
+                lastSpeedChangeWall = nowMs;
                 state = State.USER_LOCKED;
                 Log.i(TAG, "user decode switch -> USER_LOCKED (audio check reset)");
             }
@@ -113,8 +120,16 @@ public final class TurboEngineTune {
 
         if (pendingRestoreSpeed > 0.1f && state != State.SWITCHING_TO_SOFT && m.playing) {
             if (Math.abs(m.speed - pendingRestoreSpeed) > 0.05f) {
-                adapter.setSpeed(pendingRestoreSpeed);
-                m.speed = pendingRestoreSpeed;
+                // Restore only if player reset back to default 1.0x; keep user's newer speed choice otherwise.
+                if (Math.abs(m.speed - 1.0f) < 0.02f) {
+                    adapter.setSpeed(pendingRestoreSpeed);
+                    m.speed = pendingRestoreSpeed;
+                    lastSpeed = m.speed;
+                } else {
+                    Log.i(TAG, "skip speed restore " + pendingRestoreSpeed + " -> keep user speed=" + m.speed);
+                    lastSpeed = m.speed;
+                    lastSpeedChangeWall = nowMs;
+                }
             }
             pendingRestoreSpeed = -1f;
         }
@@ -151,16 +166,16 @@ public final class TurboEngineTune {
             audioZeroRateSuspect = false;
         }
 
-        if (state == State.USER_LOCKED || state == State.SOFT_LOCKED || state == State.HARD_FALLBACK_LOCKED) {
-            return;
-        }
-
-        // Reset streak on speed change or seek jump
-        if (Math.abs(m.speed - lastSpeed) >= 0.15f) {
+        // Track speed change (with fine step) for turbo soft-decode debounce and reset streak on big step/seek
+        if (Math.abs(m.speed - lastSpeed) >= 0.05f) {
+            boolean bigStep = Math.abs(m.speed - lastSpeed) >= 0.15f;
             lastSpeed = m.speed;
-            lastChangeWall = nowMs;
-            badStreak = 0;
-            prevAbsDiff = -1f;
+            lastSpeedChangeWall = nowMs;
+            if (bigStep) {
+                lastChangeWall = nowMs;
+                badStreak = 0;
+                prevAbsDiff = -1f;
+            }
         } else if (lastPosMs >= 0L && (m.positionMs < lastPosMs - 2500L || m.positionMs > lastPosMs + 6000L)) {
             lastChangeWall = nowMs;
             badStreak = 0;
@@ -168,11 +183,84 @@ public final class TurboEngineTune {
         }
         lastPosMs = m.positionMs;
 
+        // Unlock HARD_FALLBACK_LOCKED when user moves to a different speed tier
+        if (state == State.HARD_FALLBACK_LOCKED && Math.abs(m.speed - switchSpeed) >= 0.4f) {
+            Log.i(TAG, "unlock HARD_FALLBACK_LOCKED on speed change " + switchSpeed + "->" + m.speed);
+            state = State.HARD_MONITORING;
+            badStreak = 0;
+            lastCacheCheckedSpeed = -1f;
+            prevAbsDiff = -1f;
+        }
+
+        // Turbo soft-decode manager: full-frame (sf=0) first to avoid B-frame judder;
+        // escalate to AVDISCARD_NONREF (sf=8) when speed >= profile threshold or measured sf=0 stalls.
+        if (profile.turboSoftDecode && m.currentDecode == 0
+                && (state == State.SOFT_LOCKED || state == State.USER_LOCKED)) {
+            if (maybeAdjustTurboSoft(m, nowMs)) return;
+        } else {
+            softFullBadStreak = 0;
+        }
+
+        if (state == State.USER_LOCKED || state == State.SOFT_LOCKED || state == State.HARD_FALLBACK_LOCKED) {
+            return;
+        }
+
         if (state == State.HARD_MONITORING && m.currentDecode == 1) {
             handleHardMonitoring(m, nowMs);
         } else if (state == State.SOFT_VERIFYING && m.currentDecode == 0) {
             handleSoftVerifying(m, nowMs);
         }
+    }
+
+    private boolean maybeAdjustTurboSoft(TurboPlayerAdapter.Metrics m, long nowMs) {
+        float baseSrcFps = m.srcFps > 0f ? m.srcFps : 24.0f;
+        float skipThr = profile.turboSoftSkipNonRefSpeedThreshold;
+        if (currentSoftSkipFrame == TurboPlayerAdapter.SKIP_FRAME_DEFAULT
+                && m.speed >= profile.highSpeedThreshold && m.speed < skipThr
+                && nowMs - lastChangeWall >= profile.startupGraceMs
+                && m.videoCacheMs >= 2000L && m.audioCacheMs >= 1000L) {
+            float absDiff = Math.abs(m.avDiffSec);
+            boolean sf0Starved = (m.decodeFps > 0f && m.decodeFps < baseSrcFps * m.speed * 0.85f && absDiff >= 0.45f)
+                    || (m.outputFps > 0f && m.outputFps < 19.0f && absDiff >= 0.55f);
+            if (sf0Starved) {
+                softFullBadStreak++;
+            } else if (softFullBadStreak > 0) {
+                softFullBadStreak--;
+            }
+        } else {
+            softFullBadStreak = 0;
+        }
+
+        if (nowMs - lastSpeedChangeWall < profile.speedSwitchDebounceMs || nowMs - lastTurboUpgradeWall <= 5000L) {
+            return false;
+        }
+        int wantSkip = currentSoftSkipFrame;
+        boolean needInitialTurbo = (currentSoftSkipFrame == -1 && m.speed >= 1.5f);
+        if (needInitialTurbo) {
+            wantSkip = (m.speed >= skipThr)
+                    ? TurboPlayerAdapter.SKIP_FRAME_NONREF
+                    : TurboPlayerAdapter.SKIP_FRAME_DEFAULT;
+        } else if (currentSoftSkipFrame == TurboPlayerAdapter.SKIP_FRAME_DEFAULT
+                && (m.speed >= skipThr || softFullBadStreak >= 3)) {
+            wantSkip = TurboPlayerAdapter.SKIP_FRAME_NONREF;
+        } else if (currentSoftSkipFrame > TurboPlayerAdapter.SKIP_FRAME_DEFAULT
+                && m.speed <= profile.highSpeedThreshold) {
+            wantSkip = TurboPlayerAdapter.SKIP_FRAME_DEFAULT;
+        }
+        if (!needInitialTurbo && (currentSoftSkipFrame == -1 || wantSkip == currentSoftSkipFrame)) {
+            return false;
+        }
+        lastTurboUpgradeWall = nowMs;
+        softFullBadStreak = 0;
+        if (deepProbeTier < 1) deepProbeTier = 1;
+        pendingRestoreSpeed = m.speed;
+        lastChangeWall = nowMs;
+        currentSoftSkipFrame = wantSkip;
+        long probeSize = Math.min(FIRST_PROBE_SIZE_BYTES, profile.deepProbeSizeBytes);
+        long analyzeUs = Math.min(FIRST_PROBE_ANALYZE_US, profile.deepProbeAnalyzeUs);
+        Log.i(TAG, "turboSoft skip_frame adjust -> " + wantSkip + " spd=" + m.speed + " init=" + needInitialTurbo);
+        adapter.reopenWithOptions(0, probeSize, analyzeUs, m.positionMs, m.speed, wantSkip);
+        return true;
     }
 
     private void handleHardMonitoring(TurboPlayerAdapter.Metrics m, long nowMs) {
@@ -224,7 +312,9 @@ public final class TurboEngineTune {
                 ? ((m.outputFps > 0f && m.outputFps < 14.0f && absDiff >= 1.2f) || (absDiff >= 2.0f && m.outputFps < 22.0f))
                 : ((m.outputFps > 0f && m.outputFps < renderTargetFps * 0.50f) && (m.dropFrameRate >= 0.40f || absDiff >= 1.0f));
         boolean decoderDeadlock = (m.videoCacheMs >= 10000L && m.audioCacheMs <= 200L && absDiff >= 1.0f);
-        int needed = highSpeed ? profile.stallConfirmHighSpeed : profile.stallConfirmNormal;
+        boolean hardThroughputWall = highSpeed && m.decodeFps > 0f
+                && (baseSrcFps * m.speed > m.decodeFps * 1.15f) && absDiff >= 0.6f;
+        int needed = hardThroughputWall ? 3 : (highSpeed ? profile.stallConfirmHighSpeed : profile.stallConfirmNormal);
 
         // Do not accumulate stall streaks while A/V diff is actively converging (e.g. 5.0x -> 1.0x)
         boolean converging = (prevAbsDiff >= 0f && absDiff < prevAbsDiff - 0.15f);
@@ -234,7 +324,7 @@ public final class TurboEngineTune {
             return;
         }
 
-        if (severeCollapse || sustainedDrop || decoderDeadlock) {
+        if (severeCollapse || sustainedDrop || decoderDeadlock || hardThroughputWall) {
             badStreak++;
             if (badStreak >= needed) {
                 Log.i(TAG, "metric stall -> temp soft key=" + healthKey + " vfps=" + m.outputFps
@@ -271,8 +361,20 @@ public final class TurboEngineTune {
             state = State.SOFT_LOCKED;
             if (healthKey.length() > 0) healthCache.record(healthKey, switchSpeed);
             Log.i(TAG, "SOFT_VERIFY PASS -> SOFT_LOCKED avgVfps=" + avgVfps + " base=" + baseVfps);
+        } else if (profile.turboSoftDecode && currentSoftSkipFrame == TurboPlayerAdapter.SKIP_FRAME_DEFAULT
+                && switchSpeed >= profile.highSpeedThreshold) {
+            // Escalate full-frame turbo soft decode to non-ref B-frame skip before reverting to hard decode
+            resetVerify(nowMs);
+            currentSoftSkipFrame = TurboPlayerAdapter.SKIP_FRAME_NONREF;
+            pendingRestoreSpeed = switchSpeed;
+            long probeSize = Math.min(FIRST_PROBE_SIZE_BYTES, profile.deepProbeSizeBytes);
+            long analyzeUs = Math.min(FIRST_PROBE_ANALYZE_US, profile.deepProbeAnalyzeUs);
+            Log.i(TAG, "SOFT_VERIFY sf=0 weak -> escalate sf=8 avgVfps=" + avgVfps + " spd=" + switchSpeed);
+            adapter.reopenWithOptions(0, probeSize, analyzeUs, m.positionMs, switchSpeed,
+                    TurboPlayerAdapter.SKIP_FRAME_NONREF);
         } else {
             state = State.HARD_FALLBACK_LOCKED;
+            currentSoftSkipFrame = -1;
             if (healthKey.length() > 0 && healthCache.covers(healthKey, switchSpeed)) {
                 healthCache.invalidate(healthKey);
             }
@@ -301,12 +403,27 @@ public final class TurboEngineTune {
             switchSpeed = m.speed;
             state = State.SWITCHING_TO_SOFT;
             switchIssuedWall = nowMs;
+            int wantSkip = preferredSoftSkip(m.speed);
+            currentSoftSkipFrame = wantSkip;
             Log.i(TAG, "merge deep probe + health cache soft key=" + healthKey + " tier=" + nextTier + " reason=" + reason);
-            adapter.reopenWithOptions(0, probeSize, analyzeUs, m.positionMs, m.speed);
+            adapter.reopenWithOptions(0, probeSize, analyzeUs, m.positionMs, m.speed, wantSkip);
             return;
         }
         Log.i(TAG, "deep probe reopen tier=" + nextTier + " probeBytes=" + probeSize + " reason=" + reason);
-        adapter.reopenWithDeepProbe(probeSize, analyzeUs, m.positionMs, m.speed);
+        if (targetDecode == 0 && profile.turboSoftDecode) {
+            int wantSkip = preferredSoftSkip(m.speed);
+            currentSoftSkipFrame = wantSkip;
+            adapter.reopenWithOptions(0, probeSize, analyzeUs, m.positionMs, m.speed, wantSkip);
+        } else {
+            adapter.reopenWithDeepProbe(probeSize, analyzeUs, m.positionMs, m.speed);
+        }
+    }
+
+    private int preferredSoftSkip(float speed) {
+        if (!profile.turboSoftDecode) return TurboPlayerAdapter.SKIP_FRAME_DEFAULT;
+        return (speed >= profile.turboSoftSkipNonRefSpeedThreshold)
+                ? TurboPlayerAdapter.SKIP_FRAME_NONREF
+                : TurboPlayerAdapter.SKIP_FRAME_DEFAULT;
     }
 
     private void issueSoftSwitch(TurboPlayerAdapter.Metrics m, long nowMs, float prevVfps) {
@@ -323,7 +440,9 @@ public final class TurboEngineTune {
         long analyzeUs = (deepProbeTier == 1)
                 ? Math.min(FIRST_PROBE_ANALYZE_US, profile.deepProbeAnalyzeUs)
                 : profile.deepProbeAnalyzeUs;
-        adapter.reopenWithOptions(0, probeSize, analyzeUs, m.positionMs, m.speed);
+        int wantSkip = preferredSoftSkip(m.speed);
+        currentSoftSkipFrame = wantSkip;
+        adapter.reopenWithOptions(0, probeSize, analyzeUs, m.positionMs, m.speed, wantSkip);
     }
 
     private void resetForNewUrl(TurboPlayerAdapter.Metrics m, long nowMs) {
@@ -337,9 +456,13 @@ public final class TurboEngineTune {
         pendingRestoreSpeed = -1f;
         urlStartWall = nowMs;
         lastChangeWall = nowMs;
+        lastSpeedChangeWall = nowMs;
         lastPosMs = m.positionMs;
         needPostBufferGrace = false;
         badStreak = 0;
+        currentSoftSkipFrame = -1;
+        softFullBadStreak = 0;
+        lastTurboUpgradeWall = 0L;
         lastKnownDecode = m.currentDecode;
         baseVfps = -1f;
         resetVerify(nowMs);

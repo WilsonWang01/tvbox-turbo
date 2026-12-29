@@ -35,7 +35,13 @@ TurboEngineTune tune = new TurboEngineTune(profile, healthCache, myPlayerAdapter
 
 1. `switchDecode(int targetDecode, long positionMs)`：临时切换当前会话的软/硬解（`0`=软解，`1`=硬解）并 seek 回实时 `positionMs`；**不要覆盖用户的全局默认解码偏好**。切解码后必须重新检查音轨、同步 UI 状态，并在**软解切回硬解时重建 `IjkMediaPlayer` 与 `RenderView`/`SurfaceView`**（避免 `ANativeWindow` 已被 CPU 占用导致 `native_window_api_connect(-22)` 静默回退软解）。
 2. `reopenWithDeepProbe(long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed)`：以更大 `probesize` 与 `analyzeduration` 重开当前流（一级推荐 `1MB/1.5s`，二级兜底 `2MB/3s`），并在恢复播放后复原倍速；**即使用户处于 `USER_LOCKED` 也必须继续执行该音轨兜底检查**，同时建议拦截宿主手动切解码按钮以保留实时进度与缓存窗口。
-3. `reopenWithOptions(int targetDecode, long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed)`：在同一次 `reset -> setOption -> bindToMediaPlayer -> setDataSource -> prepareAsync` 中同时完成解码器切换与深探测，避免“先深探测重开、再切软解重开”的二次黑屏；**代理层在重开探测 `idx <= 1` 期间应保留 `[targetIdx-4..targetIdx+12]` 分片窗口（覆盖关键帧回退），且禁用 `scheduleWindow` 预取以防抢占探测带宽**。
+3. `reopenWithOptions(int targetDecode, long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed, int softSkipFrame)`：在同一次 `reset -> setOption -> bindToMediaPlayer -> setDataSource -> prepareAsync` 中同时完成解码器切换、深探测与软解加速参数配置，避免多次黑屏重开。
+   - **Turbo Soft Decode（`targetDecode == 0` 推荐参数）**：
+     - `codec`: `skip_loop_filter=48`、`fast=1`、`threads=<profile.turboSoftThreads>`（推荐 `4`）、`skip_frame=<softSkipFrame>`、`skip_idct=<softSkipFrame>`；
+     - `player`: `overlay-format=0x32315659`（`FCC_YV12`，较 `RV32` 减少约 `62.5%` 帧拷贝带宽，需在目标机型核验无绿屏/偏色）、`max-fps=<min(30, ...)>`、`framedrop=5`；
+     - **全帧优先策略**：`<=2.0x` 优先传 `softSkipFrame=0` 避免丢 B 帧产生肉眼抽帧感；当 `speed >= profile.turboSoftSkipNonRefSpeedThreshold`（默认 `2.5f`）或实测 `sf=0` 追不上时再自动升至 `8`（`AVDISCARD_NONREF`）。
+   - **代理层重开保窗避坑**：在 `idx <= 1` 探测期保留 `[targetIdx-4..targetIdx+12]`，且当 `seekTo(pos)` 实际落地进 `[targetIdx-4..targetIdx+12]`（`isReopenLanding`）时**禁止走普通 `isSeek` 的 `idx+2` 截断分支**，以免误删已缓存分片导致黑屏与 `AudioTrack underrun`。
+   - **高倍速预取并发建议**：`speed >= 1.75f` 且 `bufSec < 12s` 时跳过 `3s` 调整冷却期立即升并发，并在 `bufSec <= 30s` 时维持最低并发下限（`>=2.5x` 推荐 `4`，`>=1.75x` 推荐 `3`）。
 4. `setSpeed(float speed)`：在解码器重建后恢复原倍速。
 5. `onTrimImageMemory()`：在主线程安全调用图片库清理（如 `Glide.get(app).clearMemory()`）。
 

@@ -61,6 +61,10 @@ public final class DeviceProfile {
     public final boolean preferTextureViewFor10Bit;
     public final int codecHealthCacheMaxEntries;
     public final long codecHealthCacheTtlMs;
+    public final boolean turboSoftDecode;
+    public final float turboSoftSkipNonRefSpeedThreshold;
+    public final int turboSoftThreads;
+    public final long speedSwitchDebounceMs;
 
     private DeviceProfile(Builder b) {
         this.id = b.id;
@@ -102,6 +106,10 @@ public final class DeviceProfile {
         this.preferTextureViewFor10Bit = b.preferTextureViewFor10Bit;
         this.codecHealthCacheMaxEntries = b.codecHealthCacheMaxEntries;
         this.codecHealthCacheTtlMs = b.codecHealthCacheTtlMs;
+        this.turboSoftDecode = b.turboSoftDecode;
+        this.turboSoftSkipNonRefSpeedThreshold = b.turboSoftSkipNonRefSpeedThreshold;
+        this.turboSoftThreads = b.turboSoftThreads;
+        this.speedSwitchDebounceMs = b.speedSwitchDebounceMs;
     }
 
     public static DeviceProfile detect(Context context) {
@@ -338,6 +346,11 @@ public final class DeviceProfile {
             if (dec.has("codecHealthCacheTtlDays")) {
                 b.codecHealthCacheTtlMs = dec.optLong("codecHealthCacheTtlDays") * 86400L * 1000L;
             }
+            b.turboSoftDecode = dec.optBoolean("turboSoftDecode", b.turboSoftDecode);
+            b.turboSoftSkipNonRefSpeedThreshold = (float) dec.optDouble(
+                    "turboSoftSkipNonRefSpeedThreshold", b.turboSoftSkipNonRefSpeedThreshold);
+            b.turboSoftThreads = dec.optInt("turboSoftThreads", b.turboSoftThreads);
+            b.speedSwitchDebounceMs = dec.optLong("speedSwitchDebounceMs", b.speedSwitchDebounceMs);
         }
     }
 
@@ -396,6 +409,10 @@ public final class DeviceProfile {
         boolean preferTextureViewFor10Bit = false;
         int codecHealthCacheMaxEntries = 64;
         long codecHealthCacheTtlMs = 7L * 86400L * 1000L;
+        boolean turboSoftDecode = true;
+        float turboSoftSkipNonRefSpeedThreshold = 2.5f;
+        int turboSoftThreads = 4;
+        long speedSwitchDebounceMs = 1500L;
 
         Builder(String id) {
             this.id = id;
