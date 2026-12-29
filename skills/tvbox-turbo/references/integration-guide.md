@@ -33,8 +33,8 @@ TurboEngineTune tune = new TurboEngineTune(profile, healthCache, myPlayerAdapter
 
 ## 3. 回调职责
 
-1. `switchDecode(int targetDecode, long positionMs)`：临时切换当前会话的软/硬解（`0`=软解，`1`=硬解）并 seek 回 `positionMs`；**不要覆盖用户的全局默认解码偏好**。切解码后必须重新检查音轨并同步 UI 状态。
-2. `reopenWithDeepProbe(long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed)`：以更大 `probesize` 与 `analyzeduration` 重开当前流（一级推荐 `1MB/1.5s`，二级兜底 `2MB/3s`），并在恢复播放后复原倍速。
+1. `switchDecode(int targetDecode, long positionMs)`：临时切换当前会话的软/硬解（`0`=软解，`1`=硬解）并 seek 回实时 `positionMs`；**不要覆盖用户的全局默认解码偏好**。切解码后必须重新检查音轨、同步 UI 状态，并在**软解切回硬解时重建 `IjkMediaPlayer` 与 `RenderView`/`SurfaceView`**（避免 `ANativeWindow` 已被 CPU 占用导致 `native_window_api_connect(-22)` 静默回退软解）。
+2. `reopenWithDeepProbe(long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed)`：以更大 `probesize` 与 `analyzeduration` 重开当前流（一级推荐 `1MB/1.5s`，二级兜底 `2MB/3s`），并在恢复播放后复原倍速；**即使用户处于 `USER_LOCKED` 也必须继续执行该音轨兜底检查**，同时建议拦截宿主手动切解码按钮以保留实时进度与缓存窗口。
 3. `reopenWithOptions(int targetDecode, long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed)`：在同一次 `reset -> setOption -> bindToMediaPlayer -> setDataSource -> prepareAsync` 中同时完成解码器切换与深探测，避免“先深探测重开、再切软解重开”的二次黑屏；**代理层在重开探测 `idx <= 1` 期间应保留 `[targetIdx-4..targetIdx+12]` 分片窗口（覆盖关键帧回退），且禁用 `scheduleWindow` 预取以防抢占探测带宽**。
 4. `setSpeed(float speed)`：在解码器重建后恢复原倍速。
 5. `onTrimImageMemory()`：在主线程安全调用图片库清理（如 `Glide.get(app).clearMemory()`）。

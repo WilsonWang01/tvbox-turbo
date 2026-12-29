@@ -26,10 +26,12 @@ public final class CodecHealthCache {
 
     private static final class Entry {
         float minBadSpeed;
+        float maxGoodSoftSpeed;
         long tsMs;
 
-        Entry(float minBadSpeed, long tsMs) {
+        Entry(float minBadSpeed, float maxGoodSoftSpeed, long tsMs) {
             this.minBadSpeed = minBadSpeed;
+            this.maxGoodSoftSpeed = maxGoodSoftSpeed;
             this.tsMs = tsMs;
         }
     }
@@ -82,7 +84,11 @@ public final class CodecHealthCache {
             saveLocked();
             return false;
         }
-        return speed >= e.minBadSpeed - 0.15f;
+        return speed >= e.minBadSpeed - 0.15f && speed <= e.maxGoodSoftSpeed + 0.15f;
+    }
+
+    public synchronized boolean covers(String key, float speed) {
+        return shouldStartInSoft(key, speed);
     }
 
     public synchronized void record(String key, float speed) {
@@ -92,13 +98,15 @@ public final class CodecHealthCache {
         Entry existing = map.get(key);
         if (existing != null && now - existing.tsMs <= ttlMs) {
             existing.minBadSpeed = Math.min(existing.minBadSpeed, speed);
+            existing.maxGoodSoftSpeed = Math.max(existing.maxGoodSoftSpeed, speed);
             existing.tsMs = now;
         } else {
-            map.put(key, new Entry(speed, now));
+            map.put(key, new Entry(speed, speed, now));
         }
         trimLocked(now);
         saveLocked();
-        Log.i(TAG, "record key=" + key + " minBadSpd=" + map.get(key).minBadSpeed + " size=" + map.size());
+        Entry saved = map.get(key);
+        Log.i(TAG, "record key=" + key + " range=[" + saved.minBadSpeed + ".." + saved.maxGoodSoftSpeed + "] size=" + map.size());
     }
 
     public synchronized void invalidate(String key) {
@@ -148,11 +156,19 @@ public final class CodecHealthCache {
             String line;
             while ((line = br.readLine()) != null) {
                 String[] parts = line.split("\t");
-                if (parts.length != 3) continue;
-                float spd = Float.parseFloat(parts[1]);
-                long ts = Long.parseLong(parts[2]);
-                if (parts[0].length() > 0 && spd > 0.1f && now - ts <= ttlMs) {
-                    map.put(parts[0], new Entry(spd, ts));
+                if (parts.length == 3) {
+                    float spd = Float.parseFloat(parts[1]);
+                    long ts = Long.parseLong(parts[2]);
+                    if (parts[0].length() > 0 && spd > 0.1f && now - ts <= ttlMs) {
+                        map.put(parts[0], new Entry(spd, spd, ts));
+                    }
+                } else if (parts.length == 4) {
+                    float minSpd = Float.parseFloat(parts[1]);
+                    float maxSpd = Float.parseFloat(parts[2]);
+                    long ts = Long.parseLong(parts[3]);
+                    if (parts[0].length() > 0 && minSpd > 0.1f && maxSpd >= minSpd && now - ts <= ttlMs) {
+                        map.put(parts[0], new Entry(minSpd, maxSpd, ts));
+                    }
                 }
             }
             trimLocked(now);
@@ -177,6 +193,8 @@ public final class CodecHealthCache {
                 bw.write(en.getKey());
                 bw.write('\t');
                 bw.write(Float.toString(v.minBadSpeed));
+                bw.write('\t');
+                bw.write(Float.toString(v.maxGoodSoftSpeed));
                 bw.write('\t');
                 bw.write(Long.toString(v.tsMs));
                 bw.write('\n');

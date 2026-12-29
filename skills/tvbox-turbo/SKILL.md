@@ -87,8 +87,9 @@ bash tools/box_health_check.sh
 | 高倍速（`2x`/`3x`）误报切软解或黑屏 | `TvBoxTurboTune` 是否在高 `vdps` 且低 `avdiff` 下仍告警 | 确认已启用高倍速吞吐快路径；按盒型提高 `stallConfirmHighSpeed`（MiBOX2 用 `6`，N1 用 `7~8`）。注意 `1080p` 高码率片源在老盒子 `3x` 下硬/软解可能都追不上目标帧率（如 `50~57fps < 75fps`），属硬件物理上限 |
 | 高码率流持续卡顿、掉帧严重 | `vfps`、`dfr` 与 `SOFT_VERIFY` 日志 | 等待状态机自动验证软解（首帧出画后才计 `SOFT_WARMUP_MS`）；若验证通过会写入 `CodecHealthCache`，后续直入软解 |
 | 播放卡顿且伴随频繁 `GC_FOR_ALLOC` | 进程实际 `usedMB` 与 `ChunkPool` 上限 | 降低 `maxCapMB` 与 `heapPressureUsedMB`，下调 `glideTrimThresholdMB`（如 `40MB`） |
-| 有画面无声音，或切解码恢复后无声音 | `audioIdx`、`sel`、`sample_rate` 与 `AudioFlinger` | 确认已通过 `reopenWithOptions` 带深探测重开（一级 `1MB/1.5s`，二级兜底 `2MB/3s`），切解码后重置 `meta`/音轨检查；解析 `getMediaMeta()` 时兼容 `String`/`Number`，避免 `getInt()` 误读 `sample_rate=0` 造成多余重开 |
-| 切解码或深探测重开时黑屏数秒 | 重开探测期是否驱逐了已缓存播放窗口 | 确认代理层在 `idx <= 1` 重开探测期保留 `[targetIdx-4..targetIdx+12]` 缓存窗口（覆盖 `seekTo` 关键帧回退），且探测期禁用 `scheduleWindow` 避免抢占带宽 |
+| 有画面无声音，或手动/自动切解码恢复后无声音 | `audioIdx`、`sel`、`sample_rate` 与 `AudioFlinger` | 确认 `USER_LOCKED` 态仍执行音轨深探测修复，且拦截宿主解码按钮以保留真实进度并携带 `1MB/1.5s`（二级 `2MB/3s`）重开；解析 `getMediaMeta()` 时兼容 `String`/`Number` 避免 `getInt()` 误读 `0` |
+| 软解切回硬解后 UI 显示硬解但 `vdec` 仍是软解（`1`） | `MediaCodec` `native_window_api_connect(-22)` 日志 | 软解占用过的 `SurfaceView` 不能直接复绑给 `MediaCodec`；切回硬解须新建 `IjkMediaPlayer` **并重建 `RenderView`**，等待新 `Surface` 就绪再 `prepareAsync()` |
+| 切解码或深探测重开时黑屏数秒 / 进度归零 | 重开探测期缓存驱逐与宿主 `position` 字段 | 代理层在 `idx <= 1` 探测期保留 `[targetIdx-4..targetIdx+12]` 并禁用 `scheduleWindow`；手动切解码须取实时 `getPosition()` |
 | 老盒子 HTTPS 握手失败 / 极慢 | `tls12Reliable` 与 `preferHttpDowngrade` | API `<=20` 设 `preferHttpDowngrade: true`；API `>=23`（含斐讯 N1）保持 `false` |
 | N1（API 25）10-bit HEVC 绿屏/偏色 | `preferTextureViewFor10Bit` | 将其设为 `true`，由宿主播放器切换 `TextureView`；同时保留 FFmpeg `hevc`/`vp9` 软解兜底 |
 | 近期热门前排被老片/老番或重名旧作霸屏 | `ranking/` 分桶与年份防护 | 重新运行 `fetch_hot_boards.py` 并确认宿主使用 `rank_engine.py` 的 Tier-1/Tier-2 分层及 `±1` 年去重 |

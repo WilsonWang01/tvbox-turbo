@@ -56,6 +56,7 @@ public final class TurboEngineTune {
     private int badStreak = 0;
 
     private float baseVfps = -1f;
+    private float prevAbsDiff = -1f;
     private long verifyEnteredWall = 0L;
     private long verifyStartWall = 0L;
     private boolean verifyFirstFrameSeen = false;
@@ -89,13 +90,18 @@ public final class TurboEngineTune {
 
         // Reconcile decode transitions vs user manual toggle
         if (lastKnownDecode != -1 && m.currentDecode != lastKnownDecode) {
+            audioZeroRateSuspect = false;
+            audioZeroRateWall = 0L;
+            prevAbsDiff = -1f;
             if (state == State.SWITCHING_TO_SOFT && m.currentDecode == 0) {
                 state = State.SOFT_VERIFYING;
                 resetVerify(nowMs);
                 Log.i(TAG, "SWITCHING_TO_SOFT -> SOFT_VERIFYING key=" + healthKey + " spd=" + switchSpeed);
             } else {
+                // External/manual decode switch: always allow deep-probe audio check on new decoder
+                deepProbeTier = 0;
                 state = State.USER_LOCKED;
-                Log.i(TAG, "user decode switch -> USER_LOCKED");
+                Log.i(TAG, "user decode switch -> USER_LOCKED (audio check reset)");
             }
         }
         lastKnownDecode = m.currentDecode;
@@ -114,17 +120,14 @@ public final class TurboEngineTune {
         }
 
         if (!m.playing || m.width <= 0 || m.height <= 0) return;
-        if (state == State.USER_LOCKED || state == State.SWITCHING_TO_SOFT
-                || state == State.SOFT_LOCKED || state == State.HARD_FALLBACK_LOCKED) {
-            return;
-        }
+        if (state == State.SWITCHING_TO_SOFT) return;
 
         if (healthKey.length() == 0) {
             healthKey = CodecHealthCache.buildKey(m.realMediaUrl, m.width, m.height);
         }
 
-        // Fix silent playback caused by small probesize missing audio past 128KB
-        // or parsing PMT with sample_rate=0 and never creating an AudioTrack.
+        // Fix silent playback ALWAYS (including USER_LOCKED / SOFT_LOCKED / HARD_FALLBACK_LOCKED)
+        // when small probesize misses audio past 128KB or parses PMT with sample_rate=0.
         boolean audioBroken = profile.deepProbeOnMissingAudio
                 && (m.audioStreamIndex != -99)
                 && (m.audioStreamIndex == -1 || m.audioSelected == -1L);
@@ -148,14 +151,20 @@ public final class TurboEngineTune {
             audioZeroRateSuspect = false;
         }
 
+        if (state == State.USER_LOCKED || state == State.SOFT_LOCKED || state == State.HARD_FALLBACK_LOCKED) {
+            return;
+        }
+
         // Reset streak on speed change or seek jump
         if (Math.abs(m.speed - lastSpeed) >= 0.15f) {
             lastSpeed = m.speed;
             lastChangeWall = nowMs;
             badStreak = 0;
+            prevAbsDiff = -1f;
         } else if (lastPosMs >= 0L && (m.positionMs < lastPosMs - 2500L || m.positionMs > lastPosMs + 6000L)) {
             lastChangeWall = nowMs;
             badStreak = 0;
+            prevAbsDiff = -1f;
         }
         lastPosMs = m.positionMs;
 
@@ -217,6 +226,14 @@ public final class TurboEngineTune {
         boolean decoderDeadlock = (m.videoCacheMs >= 10000L && m.audioCacheMs <= 200L && absDiff >= 1.0f);
         int needed = highSpeed ? profile.stallConfirmHighSpeed : profile.stallConfirmNormal;
 
+        // Do not accumulate stall streaks while A/V diff is actively converging (e.g. 5.0x -> 1.0x)
+        boolean converging = (prevAbsDiff >= 0f && absDiff < prevAbsDiff - 0.15f);
+        prevAbsDiff = absDiff;
+        if (converging) {
+            if (badStreak > 0) badStreak--;
+            return;
+        }
+
         if (severeCollapse || sustainedDrop || decoderDeadlock) {
             badStreak++;
             if (badStreak >= needed) {
@@ -256,7 +273,9 @@ public final class TurboEngineTune {
             Log.i(TAG, "SOFT_VERIFY PASS -> SOFT_LOCKED avgVfps=" + avgVfps + " base=" + baseVfps);
         } else {
             state = State.HARD_FALLBACK_LOCKED;
-            if (healthKey.length() > 0) healthCache.invalidate(healthKey);
+            if (healthKey.length() > 0 && healthCache.covers(healthKey, switchSpeed)) {
+                healthCache.invalidate(healthKey);
+            }
             Log.i(TAG, "SOFT_VERIFY FAIL -> HARD_FALLBACK_LOCKED avgVfps=" + avgVfps + " base=" + baseVfps);
             adapter.switchDecode(1, m.positionMs);
         }
