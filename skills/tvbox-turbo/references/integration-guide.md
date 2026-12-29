@@ -29,13 +29,15 @@ TurboEngineTune tune = new TurboEngineTune(profile, healthCache, myPlayerAdapter
 | `nativeVdecId` | `20003` | long | 解码器类型（通常 `2` = MediaCodec） |
 | `videoCacheMs` | `20005` | long | 视频队列缓存时长（ms） |
 | `audioCacheMs` | `20006` | long | 音频队列缓存时长（ms） |
+| `audioSampleRate` | `getMediaMeta()` | int | 音频采样率（Hz，未知传 `-1`，明确解析出 `0` 传 `0`）。**注意**：部分 `IjkMediaPlayer` 版本 `Bundle` 中 `sample_rate`/`fps_num`/`fps_den` 存为 `String`，须同时兼容 `Number` 与 `String` 解析，直接调用 `getInt()` 会误得 `0` |
 
-## 3. 四个回调职责
+## 3. 回调职责
 
-1. `switchDecode(int targetDecode, long positionMs)`：临时切换当前会话的软/硬解（`0`=软解，`1`=硬解）并 seek 回 `positionMs`；**不要覆盖用户的全局默认解码偏好**。
-2. `reopenWithDeepProbe(long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed)`：以更大 `probesize` 与 `analyzeduration` 重开当前流，并在恢复播放后复原倍速。
-3. `setSpeed(float speed)`：在解码器重建后恢复原倍速。
-4. `onTrimImageMemory()`：在主线程安全调用图片库清理（如 `Glide.get(app).clearMemory()`）。
+1. `switchDecode(int targetDecode, long positionMs)`：临时切换当前会话的软/硬解（`0`=软解，`1`=硬解）并 seek 回 `positionMs`；**不要覆盖用户的全局默认解码偏好**。切解码后必须重新检查音轨并同步 UI 状态。
+2. `reopenWithDeepProbe(long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed)`：以更大 `probesize` 与 `analyzeduration` 重开当前流（一级推荐 `1MB/1.5s`，二级兜底 `2MB/3s`），并在恢复播放后复原倍速。
+3. `reopenWithOptions(int targetDecode, long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed)`：在同一次 `reset -> setOption -> bindToMediaPlayer -> setDataSource -> prepareAsync` 中同时完成解码器切换与深探测，避免“先深探测重开、再切软解重开”的二次黑屏；**代理层在重开探测 `idx <= 1` 期间应保留 `[targetIdx-4..targetIdx+12]` 分片窗口（覆盖关键帧回退），且禁用 `scheduleWindow` 预取以防抢占探测带宽**。
+4. `setSpeed(float speed)`：在解码器重建后恢复原倍速。
+5. `onTrimImageMemory()`：在主线程安全调用图片库清理（如 `Glide.get(app).clearMemory()`）。
 
 ## 4. `HlsAdStripper` 与 `ChunkPool` 使用提醒
 

@@ -29,9 +29,16 @@ public interface TurboPlayerAdapter {
         public int audioStreamIndex = -99;
         /** -1 unselected audio track, >=0 selected */
         public long audioSelected = -99L;
+        /** -1 unknown/not populated, 0 parsed as 0 Hz (possible truncated probe), >0 valid Hz */
+        public int audioSampleRate = -1;
     }
 
-    /** Switch decoder mode (0=soft, 1=hard) and seek back to positionMs. */
+    /**
+     * Switch decoder mode (0=soft, 1=hard) and seek back to positionMs.
+     * Implementations should reopen with deepProbe enabled (never falling back to 128KB default
+     * probesize), preserve the cached segment window around positionMs during probe reads of
+     * segment 0/1, and avoid writing user shared_prefs.
+     */
     void switchDecode(int targetDecode, long positionMs);
 
     /**
@@ -39,6 +46,19 @@ public interface TurboPlayerAdapter {
      * streams where the first audio PES sits past 128KB.
      */
     void reopenWithDeepProbe(long probeSizeBytes, long analyzeDurationUs, long positionMs, float speed);
+
+    /**
+     * Optional hook to reopen with both a specific decoder and explicit probe window in one shot
+     * (avoids double black-screen when audio deep-probe coincides with a codec health cache hit).
+     */
+    default void reopenWithOptions(int targetDecode, long probeSizeBytes, long analyzeDurationUs,
+                                   long positionMs, float speed) {
+        if (targetDecode == 0) {
+            switchDecode(targetDecode, positionMs);
+        } else {
+            reopenWithDeepProbe(probeSizeBytes, analyzeDurationUs, positionMs, speed);
+        }
+    }
 
     /** Restore playback speed after decoder reopen. */
     void setSpeed(float speed);

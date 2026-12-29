@@ -18,6 +18,9 @@ public final class TurboEngineTune {
     private static final String TAG = "TvBoxTurboTune";
     private static final long SWITCH_TIMEOUT_MS = 8000L;
     private static final long SOFT_WARMUP_MS = 2000L;
+    private static final long AUDIO_ZERO_RATE_CONFIRM_MS = 2200L;
+    private static final long FIRST_PROBE_SIZE_BYTES = 1024L * 1024L;
+    private static final long FIRST_PROBE_ANALYZE_US = 1500L * 1000L;
     private static final long VDEC_MEDIACODEC = 2L;
 
     public enum State {
@@ -37,7 +40,9 @@ public final class TurboEngineTune {
     private String lastUrl = "";
     private String healthKey = "";
     private int lastKnownDecode = -1;
-    private boolean deepProbed = false;
+    private int deepProbeTier = 0; // 0=none, 1=1MB/1.5s, 2=profile max (e.g. 2MB/3s)
+    private boolean audioZeroRateSuspect = false;
+    private long audioZeroRateWall = 0L;
     private float lastSpeed = 1.0f;
     private float lastCacheCheckedSpeed = -1f;
     private float pendingRestoreSpeed = -1f;
@@ -51,7 +56,9 @@ public final class TurboEngineTune {
     private int badStreak = 0;
 
     private float baseVfps = -1f;
+    private long verifyEnteredWall = 0L;
     private long verifyStartWall = 0L;
+    private boolean verifyFirstFrameSeen = false;
     private int verifySamples = 0;
     private float verifyVfpsSum = 0f;
     private float verifyLastAvDiff = 0f;
@@ -117,17 +124,28 @@ public final class TurboEngineTune {
         }
 
         // Fix silent playback caused by small probesize missing audio past 128KB
+        // or parsing PMT with sample_rate=0 and never creating an AudioTrack.
         boolean audioBroken = profile.deepProbeOnMissingAudio
                 && (m.audioStreamIndex != -99)
                 && (m.audioStreamIndex == -1 || m.audioSelected == -1L);
-        if (!deepProbed && audioBroken) {
-            deepProbed = true;
-            pendingRestoreSpeed = m.speed;
-            lastChangeWall = nowMs;
-            badStreak = 0;
-            Log.i(TAG, "deep probe reopen for missing audio idx=" + m.audioStreamIndex + " sel=" + m.audioSelected);
-            adapter.reopenWithDeepProbe(profile.deepProbeSizeBytes, profile.deepProbeAnalyzeUs, m.positionMs, m.speed);
+        if (deepProbeTier < 2 && audioBroken) {
+            triggerDeepProbeReopen(m, nowMs, deepProbeTier + 1, "missing audio idx=" + m.audioStreamIndex + " sel=" + m.audioSelected);
             return;
+        }
+        if (profile.deepProbeOnMissingAudio && deepProbeTier == 0
+                && m.audioStreamIndex >= 0 && m.audioSampleRate == 0) {
+            if (!audioZeroRateSuspect) {
+                audioZeroRateSuspect = true;
+                audioZeroRateWall = nowMs;
+            } else if (m.audioCacheMs > 0L) {
+                audioZeroRateSuspect = false;
+            } else if (nowMs - audioZeroRateWall >= AUDIO_ZERO_RATE_CONFIRM_MS && m.videoCacheMs >= 1500L) {
+                audioZeroRateSuspect = false;
+                triggerDeepProbeReopen(m, nowMs, 1, "sample_rate=0 & audioCacheMs=0 (vcd=" + m.videoCacheMs + ")");
+                return;
+            }
+        } else {
+            audioZeroRateSuspect = false;
         }
 
         // Reset streak on speed change or seek jump
@@ -212,6 +230,14 @@ public final class TurboEngineTune {
     }
 
     private void handleSoftVerifying(TurboPlayerAdapter.Metrics m, long nowMs) {
+        if (!verifyFirstFrameSeen) {
+            if (m.outputFps > 0f) {
+                verifyFirstFrameSeen = true;
+                verifyStartWall = nowMs;
+            } else if (nowMs - verifyEnteredWall < 12000L) {
+                return;
+            }
+        }
         if (nowMs - verifyStartWall < SOFT_WARMUP_MS) return;
         verifySamples++;
         verifyVfpsSum += m.outputFps;
@@ -236,6 +262,34 @@ public final class TurboEngineTune {
         }
     }
 
+    private void triggerDeepProbeReopen(TurboPlayerAdapter.Metrics m, long nowMs, int nextTier, String reason) {
+        deepProbeTier = nextTier;
+        audioZeroRateSuspect = false;
+        pendingRestoreSpeed = m.speed;
+        lastChangeWall = nowMs;
+        badStreak = 0;
+        long probeSize = (nextTier == 1)
+                ? Math.min(FIRST_PROBE_SIZE_BYTES, profile.deepProbeSizeBytes)
+                : profile.deepProbeSizeBytes;
+        long analyzeUs = (nextTier == 1)
+                ? Math.min(FIRST_PROBE_ANALYZE_US, profile.deepProbeAnalyzeUs)
+                : profile.deepProbeAnalyzeUs;
+        int targetDecode = m.currentDecode;
+        if (m.currentDecode == 1 && state == State.HARD_MONITORING && healthKey.length() > 0
+                && healthCache.shouldStartInSoft(healthKey, m.speed)) {
+            targetDecode = 0;
+            baseVfps = -1f;
+            switchSpeed = m.speed;
+            state = State.SWITCHING_TO_SOFT;
+            switchIssuedWall = nowMs;
+            Log.i(TAG, "merge deep probe + health cache soft key=" + healthKey + " tier=" + nextTier + " reason=" + reason);
+            adapter.reopenWithOptions(0, probeSize, analyzeUs, m.positionMs, m.speed);
+            return;
+        }
+        Log.i(TAG, "deep probe reopen tier=" + nextTier + " probeBytes=" + probeSize + " reason=" + reason);
+        adapter.reopenWithDeepProbe(probeSize, analyzeUs, m.positionMs, m.speed);
+    }
+
     private void issueSoftSwitch(TurboPlayerAdapter.Metrics m, long nowMs, float prevVfps) {
         baseVfps = prevVfps;
         switchSpeed = m.speed;
@@ -243,13 +297,22 @@ public final class TurboEngineTune {
         state = State.SWITCHING_TO_SOFT;
         switchIssuedWall = nowMs;
         badStreak = 0;
-        adapter.switchDecode(0, m.positionMs);
+        if (deepProbeTier < 1) deepProbeTier = 1;
+        long probeSize = (deepProbeTier == 1)
+                ? Math.min(FIRST_PROBE_SIZE_BYTES, profile.deepProbeSizeBytes)
+                : profile.deepProbeSizeBytes;
+        long analyzeUs = (deepProbeTier == 1)
+                ? Math.min(FIRST_PROBE_ANALYZE_US, profile.deepProbeAnalyzeUs)
+                : profile.deepProbeAnalyzeUs;
+        adapter.reopenWithOptions(0, probeSize, analyzeUs, m.positionMs, m.speed);
     }
 
     private void resetForNewUrl(TurboPlayerAdapter.Metrics m, long nowMs) {
         lastUrl = m.realMediaUrl;
         healthKey = "";
-        deepProbed = false;
+        deepProbeTier = 0;
+        audioZeroRateSuspect = false;
+        audioZeroRateWall = 0L;
         lastSpeed = m.speed;
         lastCacheCheckedSpeed = -1f;
         pendingRestoreSpeed = -1f;
@@ -265,7 +328,9 @@ public final class TurboEngineTune {
     }
 
     private void resetVerify(long nowMs) {
+        verifyEnteredWall = nowMs;
         verifyStartWall = nowMs;
+        verifyFirstFrameSeen = false;
         verifySamples = 0;
         verifyVfpsSum = 0f;
         verifyLastAvDiff = 0f;
