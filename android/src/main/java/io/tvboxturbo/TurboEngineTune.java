@@ -58,6 +58,7 @@ public final class TurboEngineTune {
     private int softFullBadStreak = 0;
     private long lastSpeedChangeWall = 0L;
     private long lastTurboUpgradeWall = 0L;
+    private long lastThreadBoostWall = 0L;
 
     private float baseVfps = -1f;
     private float prevAbsDiff = -1f;
@@ -183,6 +184,11 @@ public final class TurboEngineTune {
         }
         lastPosMs = m.positionMs;
 
+        if (profile.boostNativeThreadPriority && nowMs - lastThreadBoostWall >= 10000L) {
+            lastThreadBoostWall = nowMs;
+            boostNativePlaybackThreads();
+        }
+
         // Unlock HARD_FALLBACK_LOCKED when user moves to a different speed tier
         if (state == State.HARD_FALLBACK_LOCKED && Math.abs(m.speed - switchSpeed) >= 0.4f) {
             Log.i(TAG, "unlock HARD_FALLBACK_LOCKED on speed change " + switchSpeed + "->" + m.speed);
@@ -287,9 +293,12 @@ public final class TurboEngineTune {
         }
         if (needPostBufferGrace) {
             needPostBufferGrace = false;
-            lastChangeWall = nowMs;
-            badStreak = 0;
-            return;
+            float preAbsDiff = Math.abs(m.avDiffSec);
+            if (!(preAbsDiff >= 3.0f && m.outputFps > 0f && m.outputFps < 10.0f)) {
+                lastChangeWall = nowMs;
+                badStreak = 0;
+                return;
+            }
         }
 
         float baseSrcFps = m.srcFps > 0f ? m.srcFps : 24.0f;
@@ -313,8 +322,8 @@ public final class TurboEngineTune {
                 : ((m.outputFps > 0f && m.outputFps < renderTargetFps * 0.50f) && (m.dropFrameRate >= 0.40f || absDiff >= 1.0f));
         boolean decoderDeadlock = (m.videoCacheMs >= 10000L && m.audioCacheMs <= 200L && absDiff >= 1.0f);
         boolean hardThroughputWall = highSpeed && m.decodeFps > 0f
-                && (baseSrcFps * m.speed > m.decodeFps * 1.15f) && absDiff >= 0.6f;
-        int needed = hardThroughputWall ? 3 : (highSpeed ? profile.stallConfirmHighSpeed : profile.stallConfirmNormal);
+                && (baseSrcFps * m.speed > m.decodeFps * 1.15f) && absDiff >= 0.45f;
+        int needed = hardThroughputWall ? 2 : (highSpeed ? profile.stallConfirmHighSpeed : profile.stallConfirmNormal);
 
         // Do not accumulate stall streaks while A/V diff is actively converging (e.g. 5.0x -> 1.0x)
         boolean converging = (prevAbsDiff >= 0f && absDiff < prevAbsDiff - 0.15f);
@@ -341,16 +350,31 @@ public final class TurboEngineTune {
             if (m.outputFps > 0f) {
                 verifyFirstFrameSeen = true;
                 verifyStartWall = nowMs;
-            } else if (nowMs - verifyEnteredWall < 12000L) {
+            } else if (nowMs - verifyEnteredWall < 20000L) {
+                return;
+            } else {
+                // Never decoded a sampled frame within 20s (network/startup stall):
+                // keep SOFT_LOCKED without deleting cache or thrashing back to hard decode.
+                state = State.SOFT_LOCKED;
+                Log.i(TAG, "SOFT_VERIFY startup/network timeout (no samples) -> keep SOFT_LOCKED key=" + healthKey);
                 return;
             }
         }
         if (nowMs - verifyStartWall < SOFT_WARMUP_MS) return;
-        verifySamples++;
-        verifyVfpsSum += m.outputFps;
-        verifyLastAvDiff = Math.abs(m.avDiffSec);
-        verifyLastDfr = m.dropFrameRate;
-        if (verifySamples < 4 && nowMs - verifyStartWall < 6000L) return;
+        if (m.outputFps > 0f) {
+            verifySamples++;
+            verifyVfpsSum += m.outputFps;
+            verifyLastAvDiff = Math.abs(m.avDiffSec);
+            verifyLastDfr = m.dropFrameRate;
+        }
+        long elapsed = nowMs - verifyStartWall;
+        if (verifySamples < 4 && elapsed < 6000L) return;
+        if (verifySamples == 0) {
+            if (elapsed < 20000L) return;
+            state = State.SOFT_LOCKED;
+            Log.i(TAG, "SOFT_VERIFY 0-sample timeout -> keep SOFT_LOCKED key=" + healthKey);
+            return;
+        }
 
         float avgVfps = verifySamples > 0 ? (verifyVfpsSum / verifySamples) : m.outputFps;
         boolean improved = (baseVfps < 0f && avgVfps >= 15.0f && verifyLastAvDiff < 0.8f)
@@ -477,6 +501,67 @@ public final class TurboEngineTune {
         verifyVfpsSum = 0f;
         verifyLastAvDiff = 0f;
         verifyLastDfr = 0f;
+    }
+
+    /**
+     * Raises in-process native playback thread priorities (no root required on Android)
+     * so audio clock, video render, and parallel decode threads avoid background preemption.
+     */
+    public static int boostNativePlaybackThreads() {
+        java.io.File taskDir = new java.io.File("/proc/self/task");
+        java.io.File[] entries = taskDir.listFiles();
+        if (entries == null) return 0;
+        int boosted = 0;
+        for (int i = 0; i < entries.length; i++) {
+            int tid;
+            try {
+                tid = Integer.parseInt(entries[i].getName());
+            } catch (Throwable ignored) {
+                continue;
+            }
+            String comm = readSingleLine(new java.io.File(entries[i], "comm"));
+            int target = Integer.MIN_VALUE;
+            if ("ff_vout".equals(comm)) {
+                target = -10;
+            } else if ("ff_aout_android".equals(comm) || "ff_audio_dec".equals(comm)) {
+                target = -12;
+            } else if ("ff_read".equals(comm) || "ff_video_dec".equals(comm)) {
+                target = -8;
+            } else if (comm.startsWith("living-ts-")) {
+                target = 0;
+            }
+            if (target == Integer.MIN_VALUE) continue;
+            try {
+                if (android.os.Process.getThreadPriority(tid) > target) {
+                    try {
+                        android.os.Process.setThreadPriority(tid, target);
+                    } catch (Throwable retry) {
+                        if (target < -8) {
+                            android.os.Process.setThreadPriority(tid, -8);
+                        } else {
+                            continue;
+                        }
+                    }
+                    boosted++;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return boosted;
+    }
+
+    private static String readSingleLine(java.io.File f) {
+        java.io.BufferedReader br = null;
+        try {
+            br = new java.io.BufferedReader(new java.io.FileReader(f));
+            String s = br.readLine();
+            return s != null ? s.trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (br != null) {
+                try { br.close(); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     private void maybeTrimImageMemory(long nowMs) {

@@ -67,6 +67,7 @@ public final class DeviceProfile {
     public final int turboSoftPictqSize;
     public final int turboSoftMaxFps;
     public final long speedSwitchDebounceMs;
+    public final boolean boostNativeThreadPriority;
 
     private DeviceProfile(Builder b) {
         this.id = b.id;
@@ -114,6 +115,7 @@ public final class DeviceProfile {
         this.turboSoftPictqSize = b.turboSoftPictqSize;
         this.turboSoftMaxFps = b.turboSoftMaxFps;
         this.speedSwitchDebounceMs = b.speedSwitchDebounceMs;
+        this.boostNativeThreadPriority = b.boostNativeThreadPriority;
     }
 
     public static DeviceProfile detect(Context context) {
@@ -178,27 +180,27 @@ public final class DeviceProfile {
         b.maxConnections = 18;
         b.hedgeWaitMs = 2500L;
         b.hedgeLowBps = 20480.0;
-        b.maxWorkers = 12;
+        b.maxWorkers = 8;
         b.minConc = 2;
-        b.maxConc = 12;
+        b.maxConc = 6;
         b.initialConc = 4;
         b.minCapBytes = 8L * 1024L * 1024L;
-        b.maxCapBytes = 24L * 1024L * 1024L;
+        b.maxCapBytes = 20L * 1024L * 1024L;
         b.heapPressureUsedBytes = 60L * 1024L * 1024L;
         b.heapPressureCapBytes = 8L * 1024L * 1024L;
-        b.targetBufferBaseSec = 18;
-        b.targetBufferPerSpeedSec = 8;
-        b.targetBufferMinSec = 24;
-        b.targetBufferMaxSec = 40;
+        b.targetBufferBaseSec = 24;
+        b.targetBufferPerSpeedSec = 12;
+        b.targetBufferMinSec = 30;
+        b.targetBufferMaxSec = 60;
         b.chunkSizeBytes = 32768;
         b.maxPoolChunks = 320;
         b.seekProtectBytes = 65536;
-        b.maxRenderTargetFps = 30.0f;
+        b.maxRenderTargetFps = 60.0f;
         b.highSpeedThreshold = 1.75f;
         b.startupGraceMs = 2500L;
         b.stallConfirmNormal = 4;
         b.stallConfirmHighSpeed = 6;
-        b.glideTrimThresholdBytes = 40L * 1024L * 1024L;
+        b.glideTrimThresholdBytes = 28L * 1024L * 1024L;
         b.glideTrimCooldownMs = 15000L;
         b.preferTextureViewFor10Bit = false;
         return b;
@@ -357,6 +359,7 @@ public final class DeviceProfile {
             b.turboSoftPictqSize = dec.optInt("turboSoftPictqSize", b.turboSoftPictqSize);
             b.turboSoftMaxFps = dec.optInt("turboSoftMaxFps", b.turboSoftMaxFps);
             b.speedSwitchDebounceMs = dec.optLong("speedSwitchDebounceMs", b.speedSwitchDebounceMs);
+            b.boostNativeThreadPriority = dec.optBoolean("boostNativeThreadPriority", b.boostNativeThreadPriority);
         }
     }
 
@@ -418,9 +421,10 @@ public final class DeviceProfile {
         boolean turboSoftDecode = true;
         float turboSoftSkipNonRefSpeedThreshold = 2.5f;
         int turboSoftThreads = 6;
-        int turboSoftPictqSize = 12;
+        int turboSoftPictqSize = 16;
         int turboSoftMaxFps = 60;
         long speedSwitchDebounceMs = 1500L;
+        boolean boostNativeThreadPriority = true;
 
         Builder(String id) {
             this.id = id;
