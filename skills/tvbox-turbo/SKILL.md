@@ -8,6 +8,7 @@ description: 通过无线 ADB 探测、配置与调优 Android 电视盒子（�
 面向 Android 电视盒子（包括小米盒子 2 增强版、斐讯 N1 S905D 等）的标准化探测、配置、部署、诊断与宿主接入工作流。
 
 > **重要合规与安全护栏**
+> - **借鉴思路，严禁照搬本机参数**：仓库中部分默认优化与数值是针对参考机 **小米盒子 2 增强版（`MiBOX2` / Android 4.4.2 / Cortex-A9 / Mali-450 / `aml_thermal` / 2GB RAM）** 实现和标定的（例如 `ThermalFramePolicy` 的 `70..77°C` 温控点与 Mali-450 `pp` 微脉冲、`mibox2-api19` 的 `preferHttpDowngrade` 与内存阈值、`bench_sf.py` 的 KitKat `SurfaceFlinger`/`AudioFlinger` 列解析、软解 `threads`/`overlay-format`/`540×960` 等）。在任何目标设备上部署或复用时，AI **必须先探测目标机实际参数并与参考机逐项对比**，只借鉴通用机制（有界缓冲池、严格 `206` 校验、原子对冲预算、递增冷却防抖、纯指标状态机、单调时钟全窗口采样），针对目标机重新调优并实测验证，不得直接套用参考机常量。
 > - **仅限性能优化与公开榜单元数据**：不要添加、抓取或分发受版权保护的影视资源、第三方采集站域名或播放地址缓存。
 > - **不绕过访问控制**：遇到真加密（如带 URI 的 AES-128 `EXT-X-KEY`）、DRM、滑块或 CAPTCHA，直接跳过或报告阻断，严禁尝试绕过。
 > - **零破坏原则**：推送前先确认盒端已有文件与备份路径；不随意删除用户已有备份，不直接篡改宿主 `shared_prefs`。
@@ -44,6 +45,15 @@ python3 tools/detect_box.py --dry-run-json sample.json --out box_profile.local.j
 ### 2. 审阅并按需微调 Profile 参数
 
 阅读 [references/box-profiles.md](references/box-profiles.md) 对照调整 `box_profile.local.json`：
+
+> **部署前参数核对清单（AI 必查，勿照搬参考机默认值）**
+> 1. **SoC / CPU 核数与 ABI**：核对 `cpuinfo`、`online` 核数、`armeabi-v7a` / `arm64-v8a`，再决定 `turboSoftThreads` 与缩放分辨率；不要把 MiBOX2 的 4 核 `540×960` / `4..6` 线程数值直接用于 8 核或现代 4K 盒子。
+> 2. **Android API 与 TLS 能力**：仅 API `<=20` 等老旧 TLS 环境才评估 `preferHttpDowngrade: true`；API `>=23` 保持 `false`。
+> 3. **温控节点与降频阈值**：读取目标机 `/sys/class/thermal/thermal_zone*/type`、`temp` 与 `trip_point_*_temp`（若有），按实际降频点重设 `ThermalFramePolicy` 阶梯，不得盲用 MiBOX2 的 `70..77°C`。
+> 4. **GPU 类型与 sysfs**：Mali-450 `cur_pp/max_pp` 微脉冲及 `/sys/class/mpgpu/*` 仅适用于特定 Amlogic/Mali-450 平台；其他 GPU（如 Mali-G、Adreno、PowerVR）应关闭该微脉冲或另行验证。
+> 5. **物理内存、堆上限与网络带宽**：结合 `MemTotal`、`dalvik.vm.heapsize`、后台常驻应用与有线/Wi-Fi 实测吞吐调整 `minCapMB`/`maxCapMB`、`heapPressureUsedMB`、`maxConc` 与对冲预算。
+> 6. **采样脚本输出格式**：运行 `tools/bench_sf.py` 前先检查目标机 `dumpsys SurfaceFlinger`（`GLES |` vs `HWC`）、`dumpsys media.audio_flinger` 列结构及 `/proc/timer_list` 是否可用，必要时先适配解析逻辑再采信指标。
+> 7. **播放器原生属性与色彩格式**：核实目标版本 `IjkMediaPlayer` 属性 ID、`overlay-format`（`I420` / `YV12` / `ES2`）及 `min-frames` 行为，避免照搬导致偏色或卡顿。
 
 - **小米盒子 2（`mibox2-api19`）**：保持 `preferHttpDowngrade: true`（规避 API 19 老旧 TLS 握手问题）、`capMB: 8..24`、`heapPressureUsedMB: 60`、`maxRenderTargetFps: 30.0`。
 - **斐讯 N1 Android 7.1.2（`phicomm-n1-api25`）**：保持 `preferHttpDowngrade: false`、`tls12Reliable: true`、`maxConc: 8`（有线防源站限流）；若遇 10-bit HEVC 绿屏/色阶异常，保留 `preferTextureViewFor10Bit: true`。

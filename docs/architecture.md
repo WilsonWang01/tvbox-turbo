@@ -1,5 +1,15 @@
 # 架构说明
 
+> **通用机制 vs 本机标定边界**：以下架构中，状态机防抖、分片完整性校验、原子对冲预算、分级回退冷却及零盲区单调时钟采样属于跨机型通用思路；而具体的温控温度点、GPU 核心数/sysfs 路径、软解线程数与缩放分辨率、KitKat `dumpsys` 列格式、TLS 降级开关及堆压阈值均来自参考机 **小米盒子 2 增强版（`MiBOX2` / Android 4.4.2 / Cortex-A9 / Mali-450）**。部署到其他设备前请先探测对比并重新调优。
+
+| 模块 / 参数 | 通用可复用部分 | 需按目标机重新核对/标定 |
+| :--- | :--- | :--- |
+| `ThermalFramePolicy` | 滞回保护、平滑阶梯降档、`onSeek()` 重置思路 | `70..77°C` 温控点、`aml_thermal` 档位、`Mali-450` `cur_pp/max_pp` 微脉冲与 `4K2K` 限核 |
+| `RecoveryPolicy` | 永久/临时故障分层、递增冷却、同点锚定与 `<0.5x` 防爬行 | 重试缓冲门槛（`12s` 按目标倍速重算）、冷却时长与稳定观察时长 |
+| `SegmentIntegrity` | `206 Content-Range` 严格校验、滚动预算、读前预留/读后归还 | `windowMs`、常规/紧急次数上限、码率百分比字节预算 |
+| `TurboEngineTune` / Soft Decode | 纯指标切换、健康缓存、去抖与重开保窗 | `threads`、`pictq`、`overlay-format`、`max-fps`、`skip_frame` 阈值与原生线程名 |
+| `tools/bench_sf.py` | 设备 `CLOCK_MONOTONIC` 全窗口与滑窗统计思路 | `/sys/class/mpgpu/*`、`/sys/class/thermal/*`、`GLES \|` 列格式与 `AudioFlinger` 列格式 |
+
 ## 1. 自适应解码状态机（`TurboEngineTune`）
 
 ```mermaid

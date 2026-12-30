@@ -4,6 +4,12 @@ package io.tvboxturbo;
  * Pure-logic policy engine for thermal hysteresis, smooth non-reference B-frame retention,
  * offscreen GPU micro-burst gating, and anti-panic presentation lead compensation.
  * Zero Android dependencies for fast JDK unit testing.
+ *
+ * <p><b>Reference-device warning:</b> Default constants ({@code 70..77C}, {@code kickTempMax=75},
+ * Mali-450 {@code curPp/maxPp} 1-&gt;3 core heuristic, {@code 4K2K} cap) were calibrated on a
+ * MiBOX2 (Android 4.4.2 / Cortex-A9 / Mali-450 / aml_thermal). When porting to other boxes/SoCs,
+ * reuse the hysteresis and smooth-cap mechanism, but inspect the target device's thermal zones,
+ * trip points, and GPU governor before reusing these numbers.
  */
 public final class ThermalFramePolicy {
     public static final int TEMP_HOT = 75;          // Offscreen burst ceiling (5C below 80C trip 1)

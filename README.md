@@ -3,6 +3,8 @@
 面向多款 Android 电视盒子的播放器性能优化与榜单排序工具集，支持通过声明式 **Device Profile** 自动适配老款低配盒子（如 **小米盒子 2 增强版 / Android 4.4.2**）、主流改机盒子（如 **斐讯 N1 / S905D / Android 7.1.2 与 Android 9.0**）及现代大内存盒子（4GB+ / Android 10+）。
 
 > **合规声明**：本项目仅提供通用播放器性能优化算法、设备适配配置、HLS 广告块结构识别工具、公开榜单权重排序脚本与 ADB 诊断工具，**不包含、不分发任何影视内容、第三方采集站域名、播放地址缓存或闭源宿主 APK/JAR**。
+>
+> **机型适配提示（重要）**：仓库中部分默认阈值与底层策略是针对参考实测机型 **小米盒子 2 增强版（`MiBOX2` / Android 4.4.2 / Cortex-A9 / Mali-450 / `aml_thermal` / 2GB RAM）** 标定实现的——例如 `ThermalFramePolicy` 的 `70..77°C` 温控阶梯与 Mali-450 `cur_pp/max_pp` 微脉冲、`mibox2-api19` 的 `preferHttpDowngrade` 与内存阈值、`bench_sf.py` 的 KitKat `SurfaceFlinger`/`AudioFlinger` 兼容解析，以及单层 `540×960` / `4` 线程实验数据。迁移到其他电视盒子时，请**借鉴算法思路与防护机制，先核对目标设备的实际参数差异并重新标定，不要直接照搬本机数值**。
 
 ---
 

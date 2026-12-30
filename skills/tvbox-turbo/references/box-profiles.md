@@ -2,6 +2,12 @@
 
 所有参数均可通过 `/sdcard/tvbox_turbo_profile.json` 覆盖，零重编生效。
 
+> **重要提醒**：`mibox2-api19` 与代码内部分默认值（如 `ThermalFramePolicy` 的 `70..77°C` 与 `cur_pp/max_pp` 微脉冲、`bench_sf.py` 的 KitKat 兼容解析）均在 **小米盒子 2 增强版** 上实测标定，仅作参考基线。部署到其他型号、ROM 或 SoC 时，请先通过 `tools/detect_box.py` 及下列命令核对目标机参数，**借鉴设计思路并针对本机重调，切勿直接套用**：
+> - 温控：`cat /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/temp` 与 `trip_point_*_temp`（若存在）
+> - GPU：`ls /sys/class/mpgpu/`（仅部分 Amlogic Mali-450 存在）
+> - 内存与堆：`head -n 5 /proc/meminfo` 与 `getprop dalvik.vm.heapsize`
+> - 显示与音频采样格式：`dumpsys SurfaceFlinger | head -n 40`、`dumpsys media.audio_flinger | head -n 60`
+
 ## 1. 四份内置基线对照
 
 | 参数 | `mibox2-api19` | `phicomm-n1-api25` | `phicomm-n1-api28` | `generic-tvbox-modern` | 说明 |
