@@ -23,8 +23,19 @@ stateDiagram-v2
 - 每次读流复用固定大小的字节块（默认 `32KB`，现代 4GB+ 盒子 `64KB`），避免频繁 `new byte[len]` 触发 Dalvik `GC_FOR_ALLOC`。
 - 根据 `Runtime.getRuntime()` 真实已用内存（`total - free`）而非仅靠 `maxMemory` 百分比判定堆压（规避 `largeHeap=true` 导致阈值永不触发的问题）。
 - Seek 跳转初期（`< seekProtectBytes`）压制并发至 `minConc`，优先完成当前起播分片。
+- **HTTP 206 完整性与对冲预算（`SegmentIntegrity`）**：严格解析 `bytes start-end/total`，拒绝 `multipart/`、`/*` 未知总长、区间缺口与长度冲突；`HedgeBudget` 在滚动 30s 窗口内分别限制常规（最多 3 次）与 TTFB 紧急（最多 1 次）对冲次数，并以读前原子预留 / 读后归还（`reserveBytes` / `settleBytes`）约束投机字节上限。
 
-## 3. 双梯队榜单排序（`ranking/`）
+## 3. 分级恢复与平滑温控（`RecoveryPolicy` + `ThermalFramePolicy`）
+
+- **分级回退与防抖恢复（`RecoveryPolicy`）**：区分永久阻塞（`ineligible`、`load_failed`、`user_lock`、`vn_unsupported`）与可恢复故障；可恢复故障采用 `15s / 35s / 75s` 递增冷却，第 4 次连续短失败锁定该 URL，累计健康播放满 `120s` 后重置计数。`HostStabilityTracker` 同步锚定起始时间戳与位置，拦截静止、暂停、跳转、漏采（`>2000ms`）、单步蠕动及交替 `<0.5x` 爬行。
+- **平滑温控阶梯（`ThermalFramePolicy`）**：相比 `74°C` 直接归零的旧断崖策略，平滑模式按 `<=72°C: 1000`、`73°C: 600/1000`、`74°C: 600`、`75°C: 400`、`76°C: 200`、`>=77°C: 0` 调节非参考 B 帧保留率，并为离屏 GPU 微脉冲设置 `75°C` 上限 / `71°C` 重 arm 滞回与 `4K2K`（`maxPp < 3`）保护。
+
+## 4. 零盲区帧率与音轨采样（`tools/bench_sf.py`）
+
+- 锚定设备 `CLOCK_MONOTONIC`（`/proc/timer_list`），将窗口首尾无帧间隔计入 `window_fps`、`max_gap_ms`、`gt250/gt500/gt1000` 与精确滑窗最差 `1s/4s/5s` 帧率，避免仅统计首末帧区间而漏掉尾冻结。
+- 适配 Android 4.4 / KitKat 实机输出：屏蔽 `SurfaceFlinger` `GLES |` 第 2 列非零三缓冲 `GraphicBuffer` 轮转指针（保留全零句柄及格式/裁剪/位置/名称），并对 `AudioFlinger` 在 `tracks` 与 `active tracks` 下重复打印的完全相同音轨行去重。
+
+## 5. 双梯队榜单排序（`ranking/`）
 
 ```mermaid
 flowchart LR

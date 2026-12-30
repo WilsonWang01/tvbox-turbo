@@ -35,10 +35,16 @@
    - **第一梯队**（实时热榜/周榜/院线在映/分地区近期热门）严格置顶；**Tier 1.5**（周更时间表与连载年番）居中；**第二梯队**（混有老片老番的累计/3 日榜）严格封顶；
    - 内置**重名老片年份防护**（防止 1958/2012 同名老片误命中 2026 热榜）及头部 `±1` 年同标题去重。
 
-6. **ADB 自动探测与部署工具（`tools/`）**
+6. **ADB 自动探测与零盲区采样工具（`tools/`）**
    - `detect_box.py` 自动读取盒子型号、SoC、API、内存、ABI、有线网卡与解码器 XML，输出匹配 Profile 与自定义 JSON；
    - `deploy_profile.py` 推送 Profile 与热榜权重至盒端并校验字节数；
-   - `box_health_check.sh` 采集内存、存储与播放器遥测日志。
+   - `box_health_check.sh` 采集内存、存储与播放器遥测日志；
+   - `bench_sf.py` 锚定设备 `CLOCK_MONOTONIC` 统计全窗口真实帧率、尾冻结、滑动窗口最差 1s/4s/5s 帧率、图层签名（屏蔽 KitKat 三缓冲非零 `GraphicBuffer` 轮转指针）及 `AudioFlinger` 欠载增量（对 KitKat `tracks`/`active tracks` 同轨整行重复去重）。
+
+7. **回退恢复、平滑温控与分片完整性组件（`android/src/main/java/io/tvboxturbo/`）**
+   - `RecoveryPolicy`：区分永久阻塞与可恢复故障，提供 `15s/35s/75s` 递增冷却、4 次短命失败防抖锁定、`120s` 健康播放重置，以及同采样锚定、防停顿/防漏采/防 `<0.5x` 爬行的 `HostStabilityTracker` 与线程安全 `HealthyRunClock`；
+   - `ThermalFramePolicy`：平滑温控阶梯限额（`<=72°C: 1000`、`73°C: 600/1000`、`74°C: 600`、`75°C: 400`、`76°C: 200`、`>=77°C: 0`）替代 `74°C` 断崖策略，内置离屏 GPU 微脉冲门控（默认上限 `75°C`、回落 `71°C` 重 arm、`4K2K` 限核检测）与 `onSeek()` 重置；
+   - `SegmentIntegrity`：严格校验 HTTP `206 Content-Range`（拒绝 `multipart/`、`/*` 未知总长、缺口与长度冲突），并提供滚动 30s 对冲请求预算（硬限最多 `3` 次常规 + `1` 次紧急）与读前原子预留/读后归还的 `HedgeBudget`。
 
 ---
 
@@ -87,13 +93,15 @@ python3 -m unittest ranking/test_rank_engine.py
 python3 tools/deploy_profile.py --profile box_profile.local.json --boards hot_boards_box.json
 ```
 
-### 4. 编译通用 Android 核心模块
+### 4. 编译与测试通用 Android 核心模块
 
 ```bash
 JAVA_HOME=/path/to/jdk17 ANDROID_JAR=/path/to/android.jar bash android/build_core.sh
+bash android/run_tests.sh
+python3 -B tools/bench_sf.py --selftest
 ```
 
-宿主播放器（如 FongMi TVBox 衍生壳或自研 IjkMediaPlayer 客户端）实现 `io.tvboxturbo.TurboPlayerAdapter` 接口后，即可直接接入 `DeviceProfile`、`CodecHealthCache`、`TurboEngineTune`、`ChunkPool`、`AdaptivePrefetchPolicy`、`HlsAdStripper` 与 `HotBoardsLoader`。
+宿主播放器（如 FongMi TVBox 衍生壳或自研 IjkMediaPlayer 客户端）实现 `io.tvboxturbo.TurboPlayerAdapter` 接口后，即可直接接入 `DeviceProfile`、`CodecHealthCache`、`TurboEngineTune`、`ChunkPool`、`AdaptivePrefetchPolicy`、`RecoveryPolicy`、`ThermalFramePolicy`、`SegmentIntegrity`、`HlsAdStripper` 与 `HotBoardsLoader`。
 
 ### 5. 采集健康状态与遥测
 
@@ -125,6 +133,7 @@ cp -r skills/tvbox-turbo ~/.agents/skills/
 以下为本项目核心算法在小米盒子 2 增强版（`MiBOX2` / Android 4.4.2 / 2GB RAM）上的真实对比记录（不同网络环境与片源会有差异）：
 
 - **3.0x 倍速播放优化**：引入有界 `32KB` `ChunkPool` 与高倍速吞吐健康快路径后，测试片源 60s 内解码误报告警与黑屏切换降为 `0`，稳态 `GC_FOR_ALLOC` 间隔由约 `7.9s` 拉长至 `19.6s`，最大帧停顿由 `360ms` 降至 `150ms`。
+- **3.0x 原生管线平滑温控与稳定性实测参考**：在单层全屏 `540×960`（4 线程、平滑温控 `74..77°C` 阶梯限额、离屏微脉冲上限 `75°C`）与严格分片/对冲校验下，30 秒实机采样得到 `winFps=45.71 fps`（`p50/p95=16.7/33.3 ms`，`maxG=100.0 ms`，最差 1s/4s=`34.0/37.5 fps`，`>250ms` 停顿 `0` 次，`pp=3/6`，`58–64°C`，正式采样窗口 `AudioTrack` 欠载增量 `0`；注：预热期仍记录到 5 条重启告警，更长时长的多片源浸泡与 2× 场景需独立验证）。
 - **高码率竖屏流自动验证记忆**：对 `1080x1920`（2474kbps）流，硬解掉帧实测 `vfps=6.90 / dfr=0.64` 时，状态机按纯指标切至软解验证通过（`avgVfps=23.78, diff=0.03, dfr=0.00`）并自动写入健康缓存。
 - **双梯队排序与重名防护**：分离港/台/韩/美/日剧及国/日/欧美漫子榜后，移除旧接口回退误差，各主分类前排均为近期在播/热播作品。
 
@@ -134,10 +143,10 @@ cp -r skills/tvbox-turbo ~/.agents/skills/
 
 ```text
 tvbox-turbo/
-├── android/            # 通用 Android 核心源码（包名 io.tvboxturbo）与独立编译脚本
+├── android/            # 通用 Android 核心源码（包名 io.tvboxturbo）、JDK 单元测试与构建脚本
 ├── profiles/           # MiBOX2、斐讯 N1（API 25/28）、现代通用盒子配置
 ├── ranking/            # 双梯队热榜抓取、打分、重名年份防护、去重引擎与单元测试
-├── tools/              # ADB 盒子探测、配置推送与健康检查脚本
+├── tools/              # ADB 盒子探测、配置推送、健康检查与零盲区 SurfaceFlinger 采样脚本
 ├── skills/tvbox-turbo/ # 配套 Agent Skill 与参考手册
 ├── config/             # 脱敏示例配置模板
 └── docs/               # 斐讯 N1 适配指南与架构说明
