@@ -111,7 +111,7 @@ public final class ThermalFramePolicy {
 
     public boolean shouldKickGpu(long nowMs, int curPp, int maxPp, int tempC, boolean eligible, boolean isStartup) {
         updateSensors(curPp, maxPp, tempC);
-        if (!eligible || cap4k2k || hot || curPp < 1 || curPp >= 3 || tempC <= 0) {
+        if (!eligible || cap4k2k || maxPp <= 0 || hot || curPp < 1 || curPp >= 3 || tempC <= 0) {
             lowPpStreak = 0;
             return false;
         }

@@ -222,7 +222,8 @@ public final class RecoveryPolicy {
     public boolean canRetry(long nowMs, double contiguousMediaBufSec, long hostStableMs) {
         if (permanentBlocked || consecutiveFailures == 0) return false;
         if (nowMs < retryEligibleAtMs) return false;
-        if (contiguousMediaBufSec < MIN_RETRY_BUF_MEDIA_SEC) return false;
+        if (Double.isNaN(contiguousMediaBufSec) || Double.isInfinite(contiguousMediaBufSec)
+                || contiguousMediaBufSec < MIN_RETRY_BUF_MEDIA_SEC) return false;
         if (hostStableMs < MIN_RETRY_HOST_STABLE_MS) return false;
         return true;
     }

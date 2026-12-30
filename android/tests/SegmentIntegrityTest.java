@@ -23,6 +23,9 @@ public class SegmentIntegrityTest {
         assert !SegmentIntegrity.isValidPartialResponse(tail, 0L, false, 49152L, 65536L);
         assert SegmentIntegrity.isValidPartialResponse(tail, 16384L, true, 49152L, 65536L);
         assert !SegmentIntegrity.isValidPartialResponse(tail, 1000L, true, 49152L, 65536L);
+        // Range ending before requested startOff (stale prefix, e.g. 0-9/100 for startOff=50) must be rejected.
+        SegmentIntegrity.RangeInfo stalePrefix = SegmentIntegrity.parseContentRange("bytes 0-9/100");
+        assert !SegmentIntegrity.isValidPartialResponse(stalePrefix, 50L, true, 10L, 100L);
 
         // HedgeBudget: max 3 regular, max 1 emergency, max 4 total per rolling 30s.
         SegmentIntegrity.HedgeBudget b = new SegmentIntegrity.HedgeBudget(30000L, 3, 1, 1024L * 1024L);

@@ -32,6 +32,8 @@ public class ThermalFramePolicyTest {
 
         // GPU burst gating: respects 4K2K cap (maxPp < 3) and hot ceiling (75C) with 71C rearm.
         ThermalFramePolicy g = new ThermalFramePolicy(0, 1000, true, ThermalFramePolicy.THERMAL_SMOOTH, 75);
+        assert !g.shouldKickGpu(500L, 1, 0, 65, true, true);
+        assert !g.shouldKickGpu(600L, 1, -1, 65, true, true);
         assert !g.shouldKickGpu(1000L, 1, 2, 65, true, true);
         assert g.cap4k2k;
         assert !g.shouldKickGpu(2000L, 1, 6, 75, true, true);

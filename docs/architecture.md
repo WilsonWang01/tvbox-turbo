@@ -38,7 +38,7 @@ stateDiagram-v2
 ## 3. 分级恢复与平滑温控（`RecoveryPolicy` + `ThermalFramePolicy`）
 
 - **分级回退与防抖恢复（`RecoveryPolicy`）**：区分永久阻塞（`ineligible`、`load_failed`、`user_lock`、`vn_unsupported`）与可恢复故障；可恢复故障采用 `15s / 35s / 75s` 递增冷却，第 4 次连续短失败锁定该 URL，累计健康播放满 `120s` 后重置计数。`HostStabilityTracker` 同步锚定起始时间戳与位置，拦截静止、暂停、跳转、漏采（`>2000ms`）、单步蠕动及交替 `<0.5x` 爬行。
-- **平滑温控阶梯（`ThermalFramePolicy`）**：相比 `74°C` 直接归零的旧断崖策略，平滑模式按 `<=72°C: 1000`、`73°C: 600/1000`、`74°C: 600`、`75°C: 400`、`76°C: 200`、`>=77°C: 0` 调节非参考 B 帧保留率，并为离屏 GPU 微脉冲设置 `75°C` 上限 / `71°C` 重 arm 滞回与 `4K2K`（`maxPp < 3`）保护。
+- **平滑温控阶梯（`ThermalFramePolicy`）**：相比 `74°C` 直接归零的旧断崖策略，平滑模式升温按 `<=72°C: 1000`、`73°C: 600/1000`、`74°C: 600`、`75°C: 400`、`76°C: 200`、`>=77°C: 0` 调节非参考 B 帧保留率，降温带滞回（例如 `77°C -> 74°C` 维持 `400`、`73°C` 升至 `600`、`<=72°C` 恢复 `1000`），并为离屏 GPU 微脉冲设置 `75°C` 上限 / `71°C` 重 arm 滞回与 `4K2K`（`maxPp < 3` 或未知 `maxPp <= 0`）保护。注：`RecoveryPolicy`、`ThermalFramePolicy`、`SegmentIntegrity` 三组件当前通过构造/方法参数注入，不自动解析 `profiles/*.json`。
 
 ## 4. 零盲区帧率与音轨采样（`tools/bench_sf.py`）
 

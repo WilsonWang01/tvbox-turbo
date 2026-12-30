@@ -9,6 +9,9 @@ public class RecoveryPolicyTest {
         assert r.consecutiveFailures == 1 && r.remainingCooldownMs(1000L) == 15000L;
         assert !r.canRetry(15999L, 20.0, 10000L);
         assert !r.canRetry(16000L, 11.9, 10000L);
+        assert !r.canRetry(16000L, Double.NaN, 10000L);
+        assert !r.canRetry(16000L, Double.POSITIVE_INFINITY, 10000L);
+        assert !r.canRetry(16000L, Double.NEGATIVE_INFINITY, 10000L);
         assert !r.canRetry(16000L, 15.0, 4999L);
         assert r.canRetry(16000L, 12.0, 5000L);
         r.markRetryStarted();

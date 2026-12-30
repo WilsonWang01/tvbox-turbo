@@ -1,4 +1,6 @@
-"""Zero-blind-spot Android SurfaceFlinger & AudioFlinger telemetry collector.
+"""Zero-blind-spot Android SurfaceFlinger & AudioFlinger telemetry collector (reference template).
+WARNING: Default package, fps10= heartbeat tag, 4-core CPU scaling, and /sys/class/mpgpu nodes
+target Android 4.4 / KitKat MiBOX2. Adapt selectors and DO NOT publish raw device logs.
 Designed for low-RAM TV boxes (including Android 4.4 / KitKat):
   - Anchors [win_start_ns, win_end_ns] to device CLOCK_MONOTONIC (/proc/timer_list).
   - Read-only by default (clear_log=False); slices logcat strictly to [win_start_log_ts, win_end_log_ts]
@@ -140,8 +142,12 @@ def parse_audio_tracks(aud_txt):
             tracks.append(l.strip())
     return tracks
 
+def _validate_label(label):
+    if not label or label in ('.', '..') or not re.fullmatch(r'[A-Za-z0-9._-]+', label):
+        raise ValueError(f'unsafe label={label!r}')
+
 def layer_signature(layers):
-    # Preserve normalized GLES layer row (type, flags, tr, blend, format, crop, frame, name),
+    # Preserve normalized GLES layer row order (Z-order) and attributes,
     # masking column 2 only when it is a non-zero rotating GraphicBuffer pointer on KitKat.
     sigs = []
     for l in layers:
@@ -156,7 +162,7 @@ def layer_signature(layers):
             sigs.append(' | '.join(cols))
         else:
             sigs.append(norm)
-    return tuple(sorted(sigs))
+    return tuple(sigs)
 
 def extract_audio_track_id(aud_line):
     if not aud_line:
@@ -307,6 +313,7 @@ def compute_frame_metrics(win_start_ns, win_end_ns, raw_polls):
 def compute_audio_delta(raw_polls):
     track_ids = set()
     multi_tracks = False
+    incomplete = False
     series = []
     for p in raw_polls:
         all_lines = p.get('audio_lines')
@@ -314,10 +321,12 @@ def compute_audio_delta(raw_polls):
             single = p.get('audio_line', '')
             all_lines = [single] if single else []
         if not all_lines:
+            # Any missing audio poll breaks continuous underrun tracking.
+            incomplete = True
             continue
         # KitKat audio_flinger prints the same track identically under "tracks" and "active tracks".
         # Skip blanks, require valid track_id, deduplicate only exact normalized rows, and verify
-        # p['audio_ur'] matches the parsed trailing underrun integer.
+        # trailing integer underrun field and p['audio_ur'] match.
         seen_in_poll = {}
         poll_multi = False
         chosen_line = None
@@ -344,16 +353,15 @@ def compute_audio_delta(raw_polls):
             parts = chosen_line.split()
             parsed_ur = int(parts[-1]) if (parts and parts[-1].isdigit()) else None
             given_ur = p.get('audio_ur')
-            if parsed_ur is not None:
-                if given_ur is not None and int(given_ur) != parsed_ur:
-                    multi_tracks = True
-                else:
-                    series.append(parsed_ur)
-            elif given_ur is not None:
-                series.append(given_ur)
+            if parsed_ur is None:
+                incomplete = True
+            elif given_ur is not None and int(given_ur) != parsed_ur:
+                multi_tracks = True
+            else:
+                series.append(parsed_ur)
     session_changed = len(track_ids) > 1
     counter_reset = any(b < a for a, b in zip(series, series[1:]))
-    if session_changed or counter_reset or multi_tracks or len(series) < 2:
+    if session_changed or counter_reset or multi_tracks or incomplete or len(series) < 2:
         delta = None
     else:
         delta = series[-1] - series[0]
@@ -362,10 +370,12 @@ def compute_audio_delta(raw_polls):
         'audio_session_changed': session_changed,
         'audio_counter_reset': counter_reset,
         'audio_multi_tracks': multi_tracks,
+        'audio_incomplete': incomplete,
         'audio_sessions': sorted(track_ids),
     }
 
-def validate_window(win_start_ns, win_end_ns, raw_polls, fm, lm, layer_changed, log_slice_valid):
+def validate_window(win_start_ns, win_end_ns, raw_polls, fm, lm, layer_changed, log_slice_valid,
+                    start_pid=None, end_pid=None):
     reasons = []
     if len(raw_polls) < 2:
         reasons.append(f"insufficient_polls={len(raw_polls)}")
@@ -374,7 +384,10 @@ def validate_window(win_start_ns, win_end_ns, raw_polls, fm, lm, layer_changed, 
     dev_ns_list = [p.get('dev_ns', 0) for p in raw_polls]
     if any(x <= 0 for x in dev_ns_list) or any(b <= a for a, b in zip(dev_ns_list, dev_ns_list[1:])):
         reasons.append('non_monotonic_polls')
-    if fm.get('window_dur_s', 0.0) <= 0.0:
+    if start_pid is not None and end_pid is not None and str(start_pid) != str(end_pid):
+        reasons.append(f"pid_changed:{start_pid}->{end_pid}")
+    win_dur_s = fm.get('window_dur_s', 0.0)
+    if win_dur_s <= 0.0:
         reasons.append('zero_duration')
     if fm.get('frames_in_window', 0) <= 0:
         reasons.append('no_frames')
@@ -386,11 +399,15 @@ def validate_window(win_start_ns, win_end_ns, raw_polls, fm, lm, layer_changed, 
         reasons.append('layer_changed')
     if not log_slice_valid:
         reasons.append('log_slice_invalid')
-    if lm.get('hb_lines', 0) <= 0:
+    hb = lm.get('hb_lines', 0)
+    if hb <= 0:
         reasons.append('missing_hb_logs')
+    elif win_dur_s >= 6.0 and hb < max(2, int(win_dur_s / 4.0)):
+        reasons.append(f"sparse_hb_logs={hb}")
     return (len(reasons) == 0), reasons
 
-def sample_window(label, dur_s=22.0, clear_log=False, out_dir='results', package='com.fongmi.android.tv'):
+def sample_window(label, dur_s=22.0, clear_log=False, out_dir='results', write_json=True, package='com.fongmi.android.tv'):
+    _validate_label(label)
     pid = get_pid(package)
     tag_filter = 'LivePipe:V FramePipe:V LivingTune:V LivingBoost:V AudioTrack:W'
     c0_tot, c0_idle = read_cpu_stat()
@@ -462,6 +479,10 @@ def sample_window(label, dur_s=22.0, clear_log=False, out_dir='results', package
 
     c1_tot, c1_idle = read_cpu_stat()
     t1 = read_tasks(pid)
+    try:
+        end_pid = get_pid(package)
+    except RuntimeError:
+        end_pid = 'MISSING'
     raw_logs = sh(f'logcat -d -v threadtime -s {tag_filter}')
     log_slice_valid = bool(win_start_log_ts and win_end_log_ts)
     warmup_logs, window_logs = slice_logs_by_ts(raw_logs, win_start_log_ts, win_end_log_ts)
@@ -484,12 +505,14 @@ def sample_window(label, dur_s=22.0, clear_log=False, out_dir='results', package
     layer_sigs = {tuple(p['layer_sig']) for p in raw_polls}
     layer_changed = len(layer_count_dist) > 1 or len(sv_rect_dist) > 1 or len(layer_sigs) > 1
     window_valid, invalid_reasons = validate_window(
-        win_start_ns, win_end_ns, raw_polls, fm, lm, layer_changed, log_slice_valid
+        win_start_ns, win_end_ns, raw_polls, fm, lm, layer_changed, log_slice_valid,
+        start_pid=pid, end_pid=end_pid
     )
     res = {
         'label': label,
-        'schema': 'bench_v3.2',
+        'schema': 'bench_v3.3',
         'pid': pid,
+        'end_pid': end_pid,
         'win_start_ns': win_start_ns,
         'win_end_ns': win_end_ns,
         'win_start_log_ts': win_start_log_ts,
@@ -519,9 +542,10 @@ def sample_window(label, dur_s=22.0, clear_log=False, out_dir='results', package
         'window_logs': window_logs,
         'raw_polls': raw_polls,
     }
-    od = Path(out_dir)
-    od.mkdir(parents=True, exist_ok=True)
-    (od / f'{label}.json').write_text(json.dumps(res, ensure_ascii=False, indent=2))
+    if write_json:
+        od = Path(out_dir)
+        od.mkdir(parents=True, exist_ok=True)
+        (od / f'{label}.json').write_text(json.dumps(res, ensure_ascii=False, indent=2))
     print(
         f"[{label}] valid={res['window_valid']} winFps={res['window_fps']} spanFps={res['span_fps']} dur={res['window_dur_s']}s "
         f"w1/4={res['worst_1s_fps']}/{res['worst_4s_fps']} p50/95={res['p50_ms']}/{res['p95_ms']} "
@@ -647,6 +671,39 @@ def selftest():
     s3 = layer_signature(['GLES | b7e49638 | 00000000 | 00000000 | 00 | 00100 | 00000001 | [0,0,540,960] | [656,0,1264,1080] SurfaceView'])
     s0 = layer_signature(['GLES | 00000000 | 00000000 | 00000000 | 00 | 00100 | 32315659 | [0,0,540,960] | [656,0,1264,1080] SurfaceView'])
     assert s1 == s2 and s1 != s3 and s1 != s0
+    # Z-order swap (A, B) vs (B, A) must yield distinct signatures
+    z1 = layer_signature(['GLES | b7e3a2b8 | 00 | 00 | 00 | 00100 | 32315659 | [0,0,540,960] | [0,0,1920,1080] A',
+                          'GLES | b7e3a2b9 | 00 | 00 | 00 | 00100 | 32315659 | [0,0,540,960] | [0,0,1920,1080] B'])
+    z2 = layer_signature(['GLES | b7e3a2b9 | 00 | 00 | 00 | 00100 | 32315659 | [0,0,540,960] | [0,0,1920,1080] B',
+                          'GLES | b7e3a2b8 | 00 | 00 | 00 | 00100 | 32315659 | [0,0,540,960] | [0,0,1920,1080] A'])
+    assert z1 != z2
+    # Empty poll gap or non-numeric trailing token must mark incomplete and return delta=None
+    aud_gap = compute_audio_delta([
+        {'audio_ur': 151870, 'audio_lines': ['1 10156 3 1 3 4653 7526 A 3 44100 0 0 00074000 B8DBDF58 00000000 0x000 151870']},
+        {'audio_ur': None, 'audio_lines': []},
+        {'audio_ur': 151870, 'audio_lines': ['1 10156 3 1 3 4653 7526 A 3 44100 0 0 001B925C B8DBDF58 00000000 0x000 151870']},
+    ])
+    assert aud_gap['audio_delta'] is None and aud_gap['audio_incomplete'] is True
+    aud_bad = compute_audio_delta([
+        {'audio_ur': 4, 'audio_lines': ['x y z a b 1 2 BAD']},
+        {'audio_ur': 4, 'audio_lines': ['x y z a b 1 2 BAD']},
+    ])
+    assert aud_bad['audio_delta'] is None and aud_bad['audio_incomplete'] is True
+    # Path traversal and absolute labels must be rejected
+    for bad_lbl in ('../evil', '/tmp/abs', 'a/b', '', '..'):
+        try:
+            _validate_label(bad_lbl)
+            raise AssertionError(f'must reject {bad_lbl!r}')
+        except ValueError:
+            pass
+    # PID change and sparse heartbeats must invalidate window
+    ok_pid, r_pid = validate_window(
+        1, 10_000_000_001,
+        [{'dev_ns': 1, 'layer_count': 1}, {'dev_ns': 10_000_000_001, 'layer_count': 1}],
+        {'window_dur_s': 20.0, 'frames_in_window': 600, 'zero_overlap_polls': 0},
+        {'hb_lines': 1}, False, True, start_pid='123', end_pid='999'
+    )
+    assert not ok_pid and any('pid_changed' in x for x in r_pid) and any('sparse_hb_logs' in x for x in r_pid)
 
     # 6. Invalid degenerate samples MUST be rejected by validate_window
     ok_bad, reasons = validate_window(
@@ -656,7 +713,7 @@ def selftest():
         {'hb_lines': 0}, False, False
     )
     assert not ok_bad and 'invalid_monotonic_bounds' in reasons and 'missing_layers' in reasons and 'missing_hb_logs' in reasons, reasons
-    print("bench_sf selftest passed: exact sliding-window, rollover, PID filter, audio reset/multi, layer-sig, validate_window OK")
+    print("bench_sf selftest passed: exact sliding-window, rollover, PID/path/Z-order/audio-gap checks OK")
 
 if __name__ == '__main__':
     if len(sys.argv) >= 2 and sys.argv[1] == '--selftest':

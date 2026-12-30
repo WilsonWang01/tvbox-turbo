@@ -63,7 +63,7 @@ public final class SegmentIntegrity {
     public static boolean isValidPartialResponse(RangeInfo ri, long startOff, boolean sentRange,
                                                  long contentLength, long expectedTotalBytes) {
         if (ri == null || ri.total < 0L) return false;
-        if (ri.start > startOff || (!sentRange && ri.start != 0L)) return false;
+        if (ri.start > startOff || ri.end < startOff || (!sentRange && ri.start != 0L)) return false;
         long rangeLen = ri.end - ri.start + 1L;
         if (contentLength >= 0L && contentLength != rangeLen) return false;
         if (expectedTotalBytes >= 0L && expectedTotalBytes != ri.total) return false;
